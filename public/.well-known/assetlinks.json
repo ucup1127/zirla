@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.zirla.twa",
+        "sha256_cert_fingerprints": ["66:54:30:B3:BE:90:98:6C:74:1D:3F:BC:7D:76:50:E4:12:BF:4A:22:57:01:CC:13:17:82:FB:E0:79:27:78:B6"]
+      }
+    }]
