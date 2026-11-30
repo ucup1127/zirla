@@ -1,2 +1,11 @@
-node_modules
-node_modules
+# Dependencies
+node_modules/
+
+# Build outputs
+.next/
+dist/
+out/
+
+# System & Debug files
+.DS_Store
+npm-debug.log*
