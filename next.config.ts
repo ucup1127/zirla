@@ -1,7 +1,61 @@
 import type { NextConfig } from "next";
 
-const STRICT_CSP =
-  "default-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:;";
+function extractAllowedOrigins(rawUrl?: string): string[] {
+  if (!rawUrl) return [];
+  const results: string[] = [];
+  for (const part of rawUrl.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    try {
+      const normalized = trimmed
+        .replace(/^turns:/i, "https:")
+        .replace(/^turn:/i, "http:");
+      const parsed = new URL(normalized);
+      if (
+        parsed.protocol === "ws:" ||
+        parsed.protocol === "wss:" ||
+        parsed.protocol === "http:" ||
+        parsed.protocol === "https:"
+      ) {
+        results.push(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed env URL
+    }
+  }
+  return results;
+}
+
+function buildStrictCsp(): string {
+  const isDev = process.env.NODE_ENV !== "production";
+  const scriptSrc = isDev
+    ? "'self' 'unsafe-inline' 'unsafe-eval'"
+    : "'self' 'unsafe-inline'";
+
+  const connectSet = new Set<string>(["'self'", "blob:", "data:"]);
+  for (const origin of extractAllowedOrigins(
+    process.env.NEXT_PUBLIC_SIGNALING_URL
+  )) {
+    connectSet.add(origin);
+  }
+  for (const origin of extractAllowedOrigins(process.env.NEXT_PUBLIC_TURN_URL)) {
+    connectSet.add(origin);
+  }
+
+  return [
+    "default-src 'self' blob: data:",
+    `script-src ${scriptSrc}`,
+    "style-src 'self' 'unsafe-inline'",
+    `connect-src ${Array.from(connectSet).join(" ")}`,
+    "img-src 'self' blob: data:",
+    "media-src 'self' blob: data:",
+    "font-src 'self' data:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ") + ";";
+}
 
 const nextConfig: NextConfig = {
   images: {
@@ -14,15 +68,23 @@ const nextConfig: NextConfig = {
         headers: [
           {
             key: "Content-Security-Policy",
-            value: STRICT_CSP,
+            value: buildStrictCsp(),
           },
           {
             key: "X-Content-Type-Options",
             value: "nosniff",
           },
           {
+            key: "X-Frame-Options",
+            value: "DENY",
+          },
+          {
             key: "Referrer-Policy",
             value: "no-referrer",
+          },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(self), microphone=(self), geolocation=()",
           },
         ],
       },

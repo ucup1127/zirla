@@ -2,6 +2,28 @@ import type { EncryptedPacketEnvelope, IdentityKeyRecord } from "@/types";
 
 const HEX_CHARS = "0123456789ABCDEF";
 const BINARY_MAGIC_AES_GCM = 0xf1;
+const HKDF_INFO_DEFAULT = "zirla-e2ee-session-v1";
+
+const SAS_EMOJIS = [
+  "🦊", "🔑", "🌊", "⚡", "🛡️", "🧭", "🏔️", "🔥",
+  "🌙", "⭐", "💎", "🛰️", "🌿", "🦉", "🎯", "🔔",
+  "🧩", "⚓", "🌈", "❄️", "🍀", "🦋", "🚀", "🎈",
+  "🔒", "📡", "🐚", "🌵", "🐙", "🎵", "☀️", "🏁",
+] as const;
+
+export interface EncryptedMessagePayload {
+  ciphertext: string;
+  iv: string;
+}
+
+export interface ShortAuthenticationString {
+  digits: string;
+  emojis: [string, string, string, string];
+  formatted: string;
+}
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 function bytesToHex(bytes: Uint8Array): string {
   let out = "";
@@ -43,18 +65,31 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
+function canonicalizePublicKey(pubKey: JsonWebKey | string): string {
+  if (typeof pubKey === "string") {
+    return pubKey.trim();
+  }
+  return JSON.stringify({
+    crv: pubKey.crv ?? "P-256",
+    kty: pubKey.kty ?? "EC",
+    x: pubKey.x ?? "",
+    y: pubKey.y ?? "",
+  });
+}
+
+function requireSubtle(): SubtleCrypto {
+  if (typeof crypto === "undefined" || !crypto.subtle) {
+    throw new Error("Web Crypto Subtle API is required for Zirla E2EE");
+  }
+  return crypto.subtle;
+}
+
 /**
- * Derives a short human-readable cryptographic fingerprint like "#8F2A-91C4"
- * from the SHA-256 hash of the exported ECDH P-256 public key.
+ * Derives a short human-readable Zirla ID fingerprint like "#8F2A-91C4"
+ * from the SHA-256 hash of the exported public key (no phone number or email).
  */
 export async function computeFingerprint(publicKeyJwk: JsonWebKey): Promise<string> {
-  const canonical = JSON.stringify({
-    crv: publicKeyJwk.crv,
-    kty: publicKeyJwk.kty,
-    x: publicKeyJwk.x,
-    y: publicKeyJwk.y,
-  });
-  const encoded = new TextEncoder().encode(canonical);
+  const encoded = textEncoder.encode(canonicalizePublicKey(publicKeyJwk));
 
   if (typeof crypto !== "undefined" && crypto.subtle) {
     const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
@@ -72,8 +107,8 @@ export async function computeFingerprint(publicKeyJwk: JsonWebKey): Promise<stri
 }
 
 /**
- * Generates persistent ECDH P-256 (for shared AES-256 session keys & fingerprint)
- * and ECDSA P-256 local identity keypairs using Web Crypto API.
+ * Generates persistent ECDH P-256 (key exchange) and ECDSA P-256 (digital identity signatures)
+ * asymmetric keypairs using native Web Crypto API.
  */
 export async function generateIdentityKeys(): Promise<IdentityKeyRecord> {
   const now = Date.now();
@@ -145,6 +180,64 @@ export async function generateIdentityKeys(): Promise<IdentityKeyRecord> {
   };
 }
 
+/**
+ * Signs arbitrary data with the user's ECDSA P-256 private identity key.
+ */
+export async function signWithIdentity(
+  ecdsaPrivateKeyJwk: JsonWebKey,
+  payload: string
+): Promise<string> {
+  const subtle = requireSubtle();
+  const privateKey = await subtle.importKey(
+    "jwk",
+    ecdsaPrivateKeyJwk,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    privateKey,
+    textEncoder.encode(payload)
+  );
+  return bytesToBase64(new Uint8Array(sig));
+}
+
+/**
+ * Verifies an ECDSA P-256 signature against a peer's public identity key.
+ */
+export async function verifyIdentitySignature(
+  ecdsaPublicKeyJwk: JsonWebKey,
+  payload: string,
+  signatureBase64: string
+): Promise<boolean> {
+  try {
+    const subtle = requireSubtle();
+    const publicKey = await subtle.importKey(
+      "jwk",
+      {
+        kty: "EC",
+        crv: "P-256",
+        x: ecdsaPublicKeyJwk.x,
+        y: ecdsaPublicKeyJwk.y,
+        ext: true,
+      },
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"]
+    );
+    const sigBytes = base64ToBytes(signatureBase64);
+    return await subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      publicKey,
+      toArrayBuffer(sigBytes),
+      textEncoder.encode(payload)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function compactEcdhPublicKey(jwk: JsonWebKey): { x: string; y: string } {
   return {
     x: jwk.x ?? "",
@@ -162,23 +255,25 @@ export function expandEcdhPublicKey(compact: { x: string; y: string }): JsonWebK
   };
 }
 
-export async function deriveSharedAesKey(
+/**
+ * Derives an AES-256-GCM session key via ECDH (P-256) -> HKDF (SHA-256) -> AES-256-GCM.
+ */
+export async function deriveSessionKey(
   localEcdhPrivateJwk: JsonWebKey,
-  remoteEcdhPublicJwk: JsonWebKey
+  remoteEcdhPublicJwk: JsonWebKey,
+  info: string = HKDF_INFO_DEFAULT
 ): Promise<CryptoKey> {
-  if (typeof crypto === "undefined" || !crypto.subtle) {
-    throw new Error("Web Crypto Subtle API is required for AES-256 E2EE");
-  }
+  const subtle = requireSubtle();
 
   const [privateKey, publicKey] = await Promise.all([
-    crypto.subtle.importKey(
+    subtle.importKey(
       "jwk",
       localEcdhPrivateJwk,
       { name: "ECDH", namedCurve: "P-256" },
       false,
-      ["deriveKey"]
+      ["deriveBits"]
     ),
-    crypto.subtle.importKey(
+    subtle.importKey(
       "jwk",
       {
         kty: "EC",
@@ -193,35 +288,145 @@ export async function deriveSharedAesKey(
     ),
   ]);
 
-  return crypto.subtle.deriveKey(
+  // Step 1: Raw 256-bit ECDH shared secret
+  const sharedBits = await subtle.deriveBits(
     { name: "ECDH", public: publicKey },
     privateKey,
+    256
+  );
+
+  // Step 2: Import shared secret as HKDF base key
+  const hkdfKey = await subtle.importKey("raw", sharedBits, "HKDF", false, [
+    "deriveKey",
+  ]);
+
+  // Step 3: Symmetric HKDF salt bound to both public keys when available
+  const saltSource =
+    localEcdhPrivateJwk.x && localEcdhPrivateJwk.y && remoteEcdhPublicJwk.x && remoteEcdhPublicJwk.y
+      ? [
+          canonicalizePublicKey(localEcdhPrivateJwk),
+          canonicalizePublicKey(remoteEcdhPublicJwk),
+        ]
+          .sort()
+          .join("|")
+      : "zirla-hkdf-salt-v1";
+  const salt = await subtle.digest("SHA-256", textEncoder.encode(saltSource));
+
+  // Step 4: Expand into AES-256-GCM session key
+  return subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt,
+      info: textEncoder.encode(info),
+    },
+    hkdfKey,
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"]
   );
 }
 
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
+/**
+ * Alias preserved for WebRTC P2P engine compatibility (uses ECDH -> HKDF -> AES-256-GCM).
+ */
+export async function deriveSharedAesKey(
+  localEcdhPrivateJwk: JsonWebKey,
+  remoteEcdhPublicJwk: JsonWebKey
+): Promise<CryptoKey> {
+  return deriveSessionKey(localEcdhPrivateJwk, remoteEcdhPublicJwk);
+}
+
+/**
+ * Encrypts plaintext with AES-256-GCM and a fresh random 12-byte IV per message.
+ */
+export async function encryptMessage(
+  text: string,
+  sessionKey: CryptoKey
+): Promise<EncryptedMessagePayload> {
+  const subtle = requireSubtle();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encoded = textEncoder.encode(text);
+  const cipherBuffer = await subtle.encrypt(
+    { name: "AES-GCM", iv },
+    sessionKey,
+    encoded
+  );
+
+  return {
+    ciphertext: bytesToBase64(new Uint8Array(cipherBuffer)),
+    iv: bytesToBase64(iv),
+  };
+}
+
+/**
+ * Decrypts AES-256-GCM ciphertext + 12-byte Base64 IV back to UTF-8 plaintext.
+ */
+export async function decryptMessage(
+  ciphertext: string,
+  iv: string,
+  sessionKey: CryptoKey
+): Promise<string> {
+  const subtle = requireSubtle();
+  const ivBytes = base64ToBytes(iv);
+  const ctBytes = base64ToBytes(ciphertext);
+  const plainBuffer = await subtle.decrypt(
+    { name: "AES-GCM", iv: toArrayBuffer(ivBytes) },
+    sessionKey,
+    toArrayBuffer(ctBytes)
+  );
+  return textDecoder.decode(plainBuffer);
+}
+
+/**
+ * Generates a deterministic Short Authentication String (6-digit number + 4 emojis)
+ * from both devices' public keys for anti-MitM visual verification.
+ */
+export async function generateSAS(
+  localPubKey: JsonWebKey | string,
+  remotePubKey: JsonWebKey | string
+): Promise<ShortAuthenticationString> {
+  const subtle = requireSubtle();
+  const sorted = [
+    canonicalizePublicKey(localPubKey),
+    canonicalizePublicKey(remotePubKey),
+  ].sort();
+
+  const digest = await subtle.digest(
+    "SHA-256",
+    textEncoder.encode(`zirla-sas-v1:${sorted[0]}|${sorted[1]}`)
+  );
+  const bytes = new Uint8Array(digest);
+
+  const rawInt =
+    (((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0) %
+    1_000_000;
+  const digits = rawInt.toString().padStart(6, "0");
+
+  const emojis: [string, string, string, string] = [
+    SAS_EMOJIS[bytes[4] % SAS_EMOJIS.length],
+    SAS_EMOJIS[bytes[5] % SAS_EMOJIS.length],
+    SAS_EMOJIS[bytes[6] % SAS_EMOJIS.length],
+    SAS_EMOJIS[bytes[7] % SAS_EMOJIS.length],
+  ];
+
+  return {
+    digits,
+    emojis,
+    formatted: `${digits.slice(0, 3)} ${digits.slice(3)} • ${emojis.join(" ")}`,
+  };
+}
 
 export async function encryptAesGcmPacket(
   sharedKey: CryptoKey,
   plaintextJson: string
 ): Promise<EncryptedPacketEnvelope> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoded = textEncoder.encode(plaintextJson);
-  const cipherBuffer = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    sharedKey,
-    encoded
-  );
-
+  const { ciphertext, iv } = await encryptMessage(plaintextJson, sharedKey);
   return {
     v: 1,
     enc: "AES-GCM",
-    iv: bytesToBase64(iv),
-    ct: bytesToBase64(new Uint8Array(cipherBuffer)),
+    iv,
+    ct: ciphertext,
   };
 }
 
@@ -229,14 +434,7 @@ export async function decryptAesGcmPacket(
   sharedKey: CryptoKey,
   envelope: EncryptedPacketEnvelope
 ): Promise<string> {
-  const iv = base64ToBytes(envelope.iv);
-  const ct = base64ToBytes(envelope.ct);
-  const plainBuffer = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: toArrayBuffer(iv) },
-    sharedKey,
-    toArrayBuffer(ct)
-  );
-  return textDecoder.decode(plainBuffer);
+  return decryptMessage(envelope.ct, envelope.iv, sharedKey);
 }
 
 /**
@@ -344,17 +542,8 @@ export async function encryptWithGroupKey(
   groupKey: CryptoKey,
   plaintextJson: string
 ): Promise<{ iv: string; ct: string }> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoded = textEncoder.encode(plaintextJson);
-  const cipherBuffer = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    groupKey,
-    encoded
-  );
-  return {
-    iv: bytesToBase64(iv),
-    ct: bytesToBase64(new Uint8Array(cipherBuffer)),
-  };
+  const { ciphertext, iv } = await encryptMessage(plaintextJson, groupKey);
+  return { iv, ct: ciphertext };
 }
 
 export async function decryptWithGroupKey(
@@ -362,12 +551,5 @@ export async function decryptWithGroupKey(
   ivBase64: string,
   ctBase64: string
 ): Promise<string> {
-  const iv = base64ToBytes(ivBase64);
-  const ct = base64ToBytes(ctBase64);
-  const plainBuffer = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: toArrayBuffer(iv) },
-    groupKey,
-    toArrayBuffer(ct)
-  );
-  return textDecoder.decode(plainBuffer);
+  return decryptMessage(ctBase64, ivBase64, groupKey);
 }

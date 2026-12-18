@@ -10,10 +10,19 @@ import { compressChatPhoto } from "@/lib/avatars";
 import { blobUrlRegistry } from "@/lib/blobUrls";
 import {
   decryptWithGroupKey,
+  deriveSessionKey,
+  encryptMessage,
   encryptWithGroupKey,
   generateGroupSessionKeyBase64,
   importGroupSessionKey,
 } from "@/lib/crypto";
+import { networkManager } from "@/lib/network-manager";
+import {
+  getAllContacts,
+  getAllOutboxItems,
+  queueOfflineMessage,
+  shredHybridStorage,
+} from "@/lib/storage";
 import {
   addMessage,
   batchUpdateMessages,
@@ -86,6 +95,13 @@ const FeatureSpotlightTour = dynamic(
   () =>
     import("@/components/FeatureSpotlightTour").then(
       (m) => m.FeatureSpotlightTour
+    ),
+  { ssr: false }
+);
+const SasVerificationModal = dynamic(
+  () =>
+    import("@/components/SasVerificationModal").then(
+      (m) => m.SasVerificationModal
     ),
   { ssr: false }
 );
@@ -163,6 +179,9 @@ export function ZirlaApp() {
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showPairingModal, setShowPairingModal] = useState(false);
   const [showNewGroupModal, setShowNewGroupModal] = useState(false);
+  const [sasVerifyPeerId, setSasVerifyPeerId] = useState<string | null>(null);
+  const [sasVerifiedMap, setSasVerifiedMap] = useState<Record<string, boolean>>({});
+  const [queuedCount, setQueuedCount] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
   const [callState, setCallState] = useState<CallState>({
@@ -297,9 +316,20 @@ export function ZirlaApp() {
   }, []);
 
   const refreshLists = useCallback(async () => {
-    const [peerList, groupList] = await Promise.all([getPeers(), getGroups()]);
+    const [peerList, groupList, contactsList, outboxList] = await Promise.all([
+      getPeers(),
+      getGroups(),
+      getAllContacts(),
+      getAllOutboxItems(),
+    ]);
     setPeers(peerList);
     setGroups(groupList);
+    setQueuedCount(outboxList.length);
+    const verified: Record<string, boolean> = {};
+    for (const c of contactsList) {
+      verified[c.zirlaId] = c.sasVerified;
+    }
+    setSasVerifiedMap(verified);
   }, []);
 
   const refreshActiveDiskMessages = useCallback(async (roomId: string) => {
@@ -437,6 +467,7 @@ export function ZirlaApp() {
 
       onConnectionStateChange: async (peerId, connected) => {
         if (!mounted) return;
+        networkManager.setPeerDirectP2P(peerId, connected);
         setConnectedPeerIds(p2p.getConnectedPeerIds());
         const peer = await getPeer(peerId);
         if (peer) {
@@ -797,9 +828,15 @@ export function ZirlaApp() {
           }
           case "DELIVERY_ACK": {
             if (ghost) {
-              updateGhostMessage(peerId, packet.messageId, { delivered: true });
+              updateGhostMessage(peerId, packet.messageId, {
+                delivered: true,
+                deliveryStatus: "delivered",
+              });
             } else {
-              await updateMessage(packet.messageId, { delivered: true });
+              await updateMessage(packet.messageId, {
+                delivered: true,
+                deliveryStatus: "delivered",
+              });
               if (activeConversationRef.current?.id === peerId) {
                 await refreshActiveDiskMessages(peerId);
               }
@@ -813,6 +850,7 @@ export function ZirlaApp() {
                 updateGhostMessage(peerId, id, {
                   read: true,
                   delivered: true,
+                  deliveryStatus: "delivered",
                   readAt,
                 });
               }
@@ -820,7 +858,12 @@ export function ZirlaApp() {
               await batchUpdateMessages(
                 packet.messageIds.map((id) => ({
                   id,
-                  changes: { read: true, delivered: true, readAt },
+                  changes: {
+                    read: true,
+                    delivered: true,
+                    deliveryStatus: "delivered",
+                    readAt,
+                  },
                 }))
               );
               if (activeConversationRef.current?.id === peerId) {
@@ -1300,10 +1343,49 @@ export function ZirlaApp() {
         text,
         timestamp,
         delivered: Boolean(sentOk),
+        deliveryStatus: sentOk ? "sent" : "queued",
         read: false,
         ttlSeconds,
         ephemeral: ghost,
       };
+
+      if (!sentOk && !ghost && identity) {
+        let ciphertext = "";
+        let iv = "";
+        if (activePeer.ecdhPublicKeyJwk?.x && activePeer.ecdhPublicKeyJwk?.y) {
+          try {
+            const sessionKey = await deriveSessionKey(
+              identity.ecdhPrivateKeyJwk,
+              activePeer.ecdhPublicKeyJwk
+            );
+            const enc = await encryptMessage(text, sessionKey);
+            ciphertext = enc.ciphertext;
+            iv = enc.iv;
+          } catch {
+            // Fallback empty ciphertext if peer key cannot derive yet
+          }
+        }
+        await queueOfflineMessage(
+          {
+            id,
+            peerId: activePeer.id,
+            sender: "me",
+            ciphertext,
+            iv,
+            plaintext: text,
+            timestamp,
+          },
+          {
+            id: `outbox-${id}`,
+            peerId: activePeer.id,
+            messageId: id,
+            ciphertext,
+            iv,
+            timestamp,
+            retryCount: 0,
+          }
+        );
+      }
 
       if (ghost) {
         appendGhostMessage(activePeer.id, msg);
@@ -1317,6 +1399,7 @@ export function ZirlaApp() {
       activeGroup,
       activePeer,
       appendGhostMessage,
+      identity,
       isGhostModeActive,
       profile,
       refreshActiveDiskMessages,
@@ -1775,11 +1858,8 @@ export function ZirlaApp() {
     seenGroupMessageIdsRef.current.clear();
     void wakeLockManager.releaseAll();
 
-    const {
-      identity: freshId,
-      profile: freshProfile,
-      security: freshSec,
-    } = await panicShredAllData();
+    const [{ identity: freshId, profile: freshProfile, security: freshSec }] =
+      await Promise.all([panicShredAllData(), shredHybridStorage()]);
 
     setGhostMessagesMap(new Map());
     setDiskMessages([]);
@@ -1849,6 +1929,10 @@ export function ZirlaApp() {
   }
 
   const activeConvId = activeConversation?.id ?? "";
+  const sasVerifyPeer = useMemo(
+    () => (sasVerifyPeerId ? peers.find((p) => p.id === sasVerifyPeerId) ?? null : null),
+    [peers, sasVerifyPeerId]
+  );
 
   return (
     <>
@@ -1877,6 +1961,11 @@ export function ZirlaApp() {
             activePeer ? Boolean(walkiePeers[activePeer.id]) : false
           }
           activeTransfers={transfersByPeer[activeConvId] ?? []}
+          queuedCount={queuedCount}
+          isPeerSasVerified={activePeer ? Boolean(sasVerifiedMap[activePeer.id]) : false}
+          onOpenSasVerify={
+            activePeer ? () => setSasVerifyPeerId(activePeer.id) : undefined
+          }
           onBack={() => setActiveConversation(null)}
           onLoadEarlier={handleLoadEarlierMessages}
           onStartVoiceCall={activePeer ? handleStartVoiceCall : undefined}
@@ -1893,6 +1982,7 @@ export function ZirlaApp() {
           peers={peers}
           groups={groups}
           connectedPeerIds={connectedPeerIds}
+          queuedCount={queuedCount}
           onOpenProfile={() => setShowProfileModal(true)}
           onOpenPairing={() => setShowPairingModal(true)}
           onOpenNewGroup={() => setShowNewGroupModal(true)}
@@ -1964,11 +2054,29 @@ export function ZirlaApp() {
           <VoiceCallOverlay
             callState={callState}
             peer={callPeer}
+            isPeerSasVerified={Boolean(sasVerifiedMap[callPeer.id])}
+            onOpenSasVerify={() => setSasVerifyPeerId(callPeer.id)}
             onAccept={handleAcceptCall}
             onReject={handleRejectCall}
             onEnd={handleEndCall}
             onToggleMute={handleToggleMute}
             onToggleSpeaker={handleToggleSpeaker}
+          />
+        )}
+
+        {sasVerifyPeer && identity && (
+          <SasVerificationModal
+            peer={sasVerifyPeer}
+            localIdentity={identity}
+            onClose={() => setSasVerifyPeerId(null)}
+            onVerifiedChange={(pid, isVerified) => {
+              setSasVerifiedMap((prev) => ({ ...prev, [pid]: isVerified }));
+              showToast(
+                isVerified
+                  ? `${sasVerifyPeer.name} marked as Verified`
+                  : `Verification revoked for ${sasVerifyPeer.name}`
+              );
+            }}
           />
         )}
       </AnimatePresence>

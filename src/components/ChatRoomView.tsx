@@ -7,6 +7,7 @@ import {
   Check,
   CheckCheck,
   ChevronUp,
+  Clock,
   Download,
   FileText,
   Ghost,
@@ -15,11 +16,13 @@ import {
   Phone,
   Radio,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Timer,
 } from "lucide-react";
 import { AvatarBadge } from "@/components/AvatarBadge";
 import { GroupAvatarBadge } from "@/components/GroupAvatarBadge";
+import { NetworkStatusBadge } from "@/components/NetworkStatusBadge";
 import { blobUrlRegistry } from "@/lib/blobUrls";
 import type { ChatMessage, GroupChat, Peer, SelfDestructTtl } from "@/types";
 
@@ -44,6 +47,9 @@ interface ChatRoomViewProps {
   isPeerTyping: boolean;
   isPeerWalkieActive: boolean;
   activeTransfers: ActiveFileTransfer[];
+  queuedCount?: number;
+  isPeerSasVerified?: boolean;
+  onOpenSasVerify?: () => void;
   onBack: () => void;
   onLoadEarlier: () => void;
   onStartVoiceCall?: () => void;
@@ -293,12 +299,28 @@ const MessageBubble = React.memo(function MessageBubble({
           )}
           <span>{formatMessageTime(msg.timestamp)}</span>
           {isMe && (
-            <span className="text-[#818CF8]">
-              {msg.read ? (
-                <CheckCheck className="h-3.5 w-3.5" />
-              ) : msg.delivered ? (
-                <Check className="h-3.5 w-3.5" />
-              ) : null}
+            <span className="inline-flex items-center">
+              {msg.deliveryStatus === "queued" ? (
+                <Clock
+                  className="h-3.5 w-3.5 text-amber-400"
+                  aria-label="Queued offline in outbox"
+                />
+              ) : msg.deliveryStatus === "delivered" || msg.read ? (
+                <CheckCheck
+                  className="h-3.5 w-3.5 text-[#818CF8]"
+                  aria-label="Delivered to peer"
+                />
+              ) : msg.deliveryStatus === "sent" || msg.delivered ? (
+                <Check
+                  className="h-3.5 w-3.5 text-slate-300"
+                  aria-label="Sent to relay/server"
+                />
+              ) : (
+                <Clock
+                  className="h-3.5 w-3.5 text-amber-400"
+                  aria-label="Queued offline in outbox"
+                />
+              )}
             </span>
           )}
         </div>
@@ -321,6 +343,9 @@ export function ChatRoomView({
   isPeerTyping,
   isPeerWalkieActive,
   activeTransfers,
+  queuedCount = 0,
+  isPeerSasVerified = false,
+  onOpenSasVerify,
   onBack,
   onLoadEarlier,
   onStartVoiceCall,
@@ -479,7 +504,31 @@ export function ChatRoomView({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {!isGroup && onOpenSasVerify && (
+              <button
+                type="button"
+                onClick={onOpenSasVerify}
+                title={
+                  isPeerSasVerified
+                    ? "SAS Verified Contact"
+                    : "Verify Contact SAS Code"
+                }
+                aria-label="Verify Security Code (SAS)"
+                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition active:scale-95 ${
+                  isPeerSasVerified
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-600 shadow-xs"
+                    : "border-amber-200 bg-amber-50/80 text-amber-600 shadow-xs"
+                }`}
+              >
+                {isPeerSasVerified ? (
+                  <ShieldCheck className="h-[18px] w-[18px]" />
+                ) : (
+                  <ShieldAlert className="h-[18px] w-[18px]" />
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onToggleGhost}
@@ -512,8 +561,8 @@ export function ChatRoomView({
           </div>
         </div>
 
-        {/* Reassuring Zero-Leak Security Pill */}
-        <div className="mt-2.5 flex justify-center">
+        {/* Reassuring Zero-Leak Security Pill + Live Hybrid Network Status */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
           <div className="inline-flex items-center gap-1 rounded-full border border-slate-200/70 bg-white/85 px-2.5 py-0.5 text-[10px] font-semibold text-[#1E293B]">
             <ShieldCheck className="h-3 w-3 text-[#22C55E]" />
             <span>
@@ -522,6 +571,11 @@ export function ChatRoomView({
                 : "Zirla LAN Vault • Host-Only • AES-256"}
             </span>
           </div>
+          <NetworkStatusBadge
+            peerId={peer?.id}
+            queuedCount={queuedCount}
+            className="py-0.5 text-[10px]"
+          />
         </div>
       </header>
 

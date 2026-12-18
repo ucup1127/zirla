@@ -112,6 +112,7 @@ export interface ChatMessage {
   timestamp: number;
   delivered: boolean;
   read: boolean;
+  deliveryStatus?: MessageDeliveryStatus;
   readAt?: number;
   ttlSeconds?: SelfDestructTtl;
   ephemeral?: boolean; // Ghost RAM-Only flag
@@ -296,4 +297,59 @@ export interface CallState {
   startedAt: number | null;
   isMuted: boolean;
   isSpeaker: boolean;
+}
+
+export type MessageDeliveryStatus = "queued" | "sent" | "delivered";
+
+export interface HybridIdentityRecord {
+  id: string;
+  zirlaId: string;
+  keys: IdentityKeyRecord;
+  profile: {
+    name: string;
+    status: string;
+    avatarBase64?: string;
+    avatarPresetId: string;
+    profileVersion: number;
+  };
+  updatedAt: number;
+}
+
+export interface ContactRecord {
+  zirlaId: string;
+  name: string;
+  status?: string;
+  avatarBase64?: string;
+  avatarPresetId?: string;
+  ecdhPublicKeyJwk: JsonWebKey;
+  ecdsaPublicKeyJwk?: JsonWebKey;
+  sasVerified: boolean;
+  sasDigits?: string;
+  sasEmojis?: [string, string, string, string];
+  verifiedAt?: number;
+  lastSeenAt: number;
+  createdAt: number;
+}
+
+export interface StoredHybridMessage {
+  id: string;
+  peerId: string;
+  sender: "me" | "peer";
+  ciphertext?: string;
+  iv?: string;
+  plaintext?: string;
+  status: MessageDeliveryStatus;
+  timestamp: number;
+}
+
+export interface OutboxQueueItem {
+  id: string;
+  peerId: string;
+  messageId: string;
+  ciphertext: string;
+  iv: string;
+  signature?: string;
+  timestamp: number;
+  retryCount: number;
+  lastAttemptAt?: number;
 }

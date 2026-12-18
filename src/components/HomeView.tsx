@@ -6,6 +6,7 @@ import { AvatarBadge } from "@/components/AvatarBadge";
 import { ChatListRow } from "@/components/ChatListRow";
 import { EmptyChatsState } from "@/components/EmptyChatsState";
 import { GroupListRow } from "@/components/GroupListRow";
+import { NetworkStatusBadge } from "@/components/NetworkStatusBadge";
 import { ZirlaMascot } from "@/components/ZirlaMascot";
 import type { GroupChat, Peer, UserProfile } from "@/types";
 
@@ -14,6 +15,7 @@ interface HomeViewProps {
   peers: Peer[];
   groups: GroupChat[];
   connectedPeerIds: string[];
+  queuedCount?: number;
   onOpenProfile: () => void;
   onOpenPairing: () => void;
   onOpenNewGroup: () => void;
@@ -34,6 +36,7 @@ export const HomeView = React.memo(function HomeView({
   peers,
   groups,
   connectedPeerIds,
+  queuedCount = 0,
   onOpenProfile,
   onOpenPairing,
   onOpenNewGroup,
@@ -112,11 +115,14 @@ export const HomeView = React.memo(function HomeView({
       <header className="px-5 pt-9 pb-5">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-slate-200/70 bg-white/90 px-2.5 py-1 shadow-2xs">
-              <ZirlaMascot size={22} className="rounded-full border-0 shadow-none" />
-              <span className="text-[12px] font-bold tracking-tight text-[#1E293B]">
-                Zirla
-              </span>
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex items-center gap-2 rounded-full border border-slate-200/70 bg-white/90 px-2.5 py-1 shadow-2xs">
+                <ZirlaMascot size={22} className="rounded-full border-0 shadow-none" />
+                <span className="text-[12px] font-bold tracking-tight text-[#1E293B]">
+                  Zirla
+                </span>
+              </div>
+              <NetworkStatusBadge queuedCount={queuedCount} />
             </div>
             <h1 className="text-[28px] font-bold leading-[1.15] tracking-tight text-slate-900">
               Connect With

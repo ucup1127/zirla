@@ -2,13 +2,15 @@
 
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Mic, MicOff, Phone, PhoneOff, Volume2, VolumeX, ShieldCheck } from "lucide-react";
+import { Mic, MicOff, Phone, PhoneOff, Volume2, VolumeX, ShieldCheck, ShieldAlert } from "lucide-react";
 import { AvatarBadge } from "@/components/AvatarBadge";
 import type { CallState, Peer } from "@/types";
 
 interface VoiceCallOverlayProps {
   callState: CallState;
   peer: Peer;
+  isPeerSasVerified?: boolean;
+  onOpenSasVerify?: () => void;
   onAccept: () => void;
   onReject: () => void;
   onEnd: () => void;
@@ -57,6 +59,8 @@ const CallTimer = React.memo(function CallTimer({
 export function VoiceCallOverlay({
   callState,
   peer,
+  isPeerSasVerified = false,
+  onOpenSasVerify,
   onAccept,
   onReject,
   onEnd,
@@ -124,6 +128,30 @@ export function VoiceCallOverlay({
           <span className="mt-2 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-600">
             Opus 24kbps DTX • {peer.latencyMs}ms
           </span>
+        )}
+
+        {onOpenSasVerify && (
+          <button
+            type="button"
+            onClick={onOpenSasVerify}
+            className={`mt-3 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition active:scale-95 ${
+              isPeerSasVerified
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-amber-200 bg-amber-50 text-amber-700"
+            }`}
+          >
+            {isPeerSasVerified ? (
+              <>
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>SAS Verified</span>
+              </>
+            ) : (
+              <>
+                <ShieldAlert className="h-3.5 w-3.5" />
+                <span>Verify Call SAS Code</span>
+              </>
+            )}
+          </button>
         )}
       </div>
 
