@@ -4,21 +4,26 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
+  AudioLines,
   Check,
   CheckCheck,
   ChevronUp,
   Clock,
   Download,
   FileText,
+  Flame,
   Ghost,
   Mic,
   Paperclip,
+  Pause,
   Phone,
+  Play,
   Radio,
   Send,
   ShieldAlert,
   ShieldCheck,
   Timer,
+  Trash2,
 } from "lucide-react";
 import { AvatarBadge } from "@/components/AvatarBadge";
 import { GroupAvatarBadge } from "@/components/GroupAvatarBadge";
@@ -57,6 +62,13 @@ interface ChatRoomViewProps {
   onToggleGhost: () => void;
   onSendMessage: (text: string, ttlSeconds: SelfDestructTtl) => void;
   onSendFile: (file: File, ttlSeconds: SelfDestructTtl) => void;
+  onSendVoiceNote?: (
+    blob: Blob,
+    durationMs: number,
+    ttlSeconds: SelfDestructTtl,
+    playOnce: boolean
+  ) => void;
+  onVoiceNotePlayed?: (messageId: string, playOnce: boolean) => void;
   onTypingChange: (isTyping: boolean) => void;
   onWalkieStart: () => Promise<void> | void;
   onWalkieStop: (durationMs: number, ttlSeconds: SelfDestructTtl) => void;
@@ -175,12 +187,160 @@ const WalkieWaveformBar = React.memo(function WalkieWaveformBar({
   );
 });
 
+function formatDurationClock(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = (totalSec % 60).toString().padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
+function pickAudioMimeType(): string {
+  if (typeof MediaRecorder === "undefined") return "";
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/mp4",
+    "audio/webm",
+    "audio/ogg;codecs=opus",
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return "";
+}
+
+const VoiceNotePlayer = React.memo(function VoiceNotePlayer({
+  msg,
+  mediaUrl,
+  isMe,
+  onPlayed,
+}: {
+  msg: ChatMessage;
+  mediaUrl?: string;
+  isMe: boolean;
+  onPlayed?: (messageId: string, playOnce: boolean) => void;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [currentMs, setCurrentMs] = useState(0);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    const onTime = () => {
+      const dur = el.duration && Number.isFinite(el.duration) ? el.duration : 0;
+      setCurrentMs(el.currentTime * 1000);
+      setProgress(dur > 0 ? Math.min(100, (el.currentTime / dur) * 100) : 0);
+    };
+    const onEnd = () => {
+      setPlaying(false);
+      setProgress(0);
+      setCurrentMs(0);
+      onPlayed?.(msg.id, Boolean(msg.playOnce));
+    };
+    const onPause = () => setPlaying(false);
+    el.addEventListener("timeupdate", onTime);
+    el.addEventListener("ended", onEnd);
+    el.addEventListener("pause", onPause);
+    return () => {
+      el.removeEventListener("timeupdate", onTime);
+      el.removeEventListener("ended", onEnd);
+      el.removeEventListener("pause", onPause);
+    };
+  }, [mediaUrl, msg.id, msg.playOnce, onPlayed]);
+
+  if (msg.playOnce && msg.played) {
+    return (
+      <div
+        className={`flex items-center gap-2 rounded-xl px-2.5 py-2 text-[12px] font-medium ${
+          isMe ? "bg-white/10 text-slate-300" : "bg-white text-slate-500"
+        }`}
+      >
+        <Flame className="h-3.5 w-3.5 text-amber-400" />
+        <span>Play-Once voice note opened &amp; shredded</span>
+      </div>
+    );
+  }
+
+  const togglePlay = async () => {
+    const el = audioRef.current;
+    if (!el || !mediaUrl) return;
+    if (playing) {
+      el.pause();
+      return;
+    }
+    try {
+      await el.play();
+      setPlaying(true);
+    } catch {
+      setPlaying(false);
+    }
+  };
+
+  return (
+    <div className="flex min-w-[185px] items-center gap-2.5">
+      {mediaUrl && <audio ref={audioRef} src={mediaUrl} preload="metadata" />}
+      <button
+        type="button"
+        disabled={!mediaUrl}
+        onClick={() => void togglePlay()}
+        aria-label={playing ? "Pause voice note" : "Play voice note"}
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-40 ${
+          isMe
+            ? "bg-emerald-400 text-[#1E293B]"
+            : "bg-[#6366F1] text-white"
+        }`}
+      >
+        {playing ? (
+          <Pause className="h-4 w-4 fill-current" />
+        ) : (
+          <Play className="h-4 w-4 translate-x-[1px] fill-current" />
+        )}
+      </button>
+
+      <div className="min-w-0 flex-1">
+        <div
+          className={`h-1.5 w-full overflow-hidden rounded-full ${
+            isMe ? "bg-white/20" : "bg-slate-200"
+          }`}
+        >
+          <div
+            className={`h-full rounded-full transition-[width] duration-100 ${
+              isMe ? "bg-emerald-400" : "bg-[#6366F1]"
+            }`}
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+        <div
+          className={`mt-1 flex items-center justify-between text-[10px] font-medium ${
+            isMe ? "text-slate-300" : "text-slate-500"
+          }`}
+        >
+          <span className="font-mono">
+            {formatDurationClock(playing ? currentMs : msg.durationMs ?? 0)}
+          </span>
+          {msg.playOnce ? (
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+              <Flame className="h-2.5 w-2.5" />
+              <span>1x</span>
+            </span>
+          ) : (
+            <span>E2EE Audio</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});
+
 const MessageBubble = React.memo(function MessageBubble({
   msg,
   showSenderLabel,
+  onVoiceNotePlayed,
 }: {
   msg: ChatMessage;
   showSenderLabel: boolean;
+  onVoiceNotePlayed?: (messageId: string, playOnce: boolean) => void;
 }) {
   const isMe = msg.sender === "me";
   const resolvedMediaUrl = useMemo(() => {
@@ -236,6 +396,39 @@ const MessageBubble = React.memo(function MessageBubble({
               <Download className="h-3.5 w-3.5 shrink-0 ml-2" />
             </a>
           </div>
+        )}
+
+        {msg.type === "video" && resolvedMediaUrl && (
+          <div className="mb-1.5 overflow-hidden rounded-xl">
+            <video
+              controls
+              playsInline
+              preload="metadata"
+              src={resolvedMediaUrl}
+              className="max-h-64 w-full rounded-xl bg-black"
+            />
+            <a
+              href={resolvedMediaUrl}
+              download={msg.fileName ?? "zirla-video.mp4"}
+              className={`mt-1.5 flex items-center justify-between text-[11px] font-medium ${
+                isMe ? "text-slate-300" : "text-slate-500"
+              }`}
+            >
+              <span className="truncate">
+                {msg.fileName ?? "Video"} • {formatBytes(msg.fileSize)}
+              </span>
+              <Download className="h-3.5 w-3.5 shrink-0 ml-2" />
+            </a>
+          </div>
+        )}
+
+        {msg.type === "voice-note" && (
+          <VoiceNotePlayer
+            msg={msg}
+            mediaUrl={resolvedMediaUrl}
+            isMe={isMe}
+            onPlayed={onVoiceNotePlayed}
+          />
         )}
 
         {msg.type === "file" && resolvedMediaUrl && (
@@ -354,6 +547,8 @@ export function ChatRoomView({
   onToggleGhost,
   onSendMessage,
   onSendFile,
+  onSendVoiceNote,
+  onVoiceNotePlayed,
   onTypingChange,
   onWalkieStart,
   onWalkieStop,
@@ -362,6 +557,15 @@ export function ChatRoomView({
   const [ttlSeconds, setTtlSeconds] = useState<SelfDestructTtl>(0);
   const [ghostWindowCount, setGhostWindowCount] = useState(GHOST_WINDOW_BATCH);
   const [isHoldingWalkie, setIsHoldingWalkie] = useState(false);
+  const [isRecordingVn, setIsRecordingVn] = useState(false);
+  const [vnElapsedMs, setVnElapsedMs] = useState(0);
+  const [vnPlayOnce, setVnPlayOnce] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const vnStreamRef = useRef<MediaStream | null>(null);
+  const vnChunksRef = useRef<Blob[]>([]);
+  const vnStartedAtRef = useRef<number>(0);
+  const vnTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const vnActionRef = useRef<"send" | "cancel">("send");
   const walkieStartedAtRef = useRef<number | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -418,6 +622,105 @@ export function ChatRoomView({
       onSendFile(file, ttlSeconds);
     }
     e.target.value = "";
+  };
+
+  const cleanupVnRecorder = () => {
+    if (vnTimerRef.current) {
+      clearInterval(vnTimerRef.current);
+      vnTimerRef.current = null;
+    }
+    if (vnStreamRef.current) {
+      for (const track of vnStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      vnStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    vnChunksRef.current = [];
+    setIsRecordingVn(false);
+    setVnElapsedMs(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      vnActionRef.current = "cancel";
+      try {
+        mediaRecorderRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      cleanupVnRecorder();
+    };
+  }, []);
+
+  const startVoiceNoteRecording = async () => {
+    if (
+      isRecordingVn ||
+      !onSendVoiceNote ||
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      vnStreamRef.current = stream;
+      vnChunksRef.current = [];
+      vnActionRef.current = "send";
+      const mimeType = pickAudioMimeType();
+      const recorder = new MediaRecorder(stream, {
+        ...(mimeType ? { mimeType } : {}),
+        audioBitsPerSecond: 24000,
+      });
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          vnChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const action = vnActionRef.current;
+        const durationMs = Math.max(400, Date.now() - vnStartedAtRef.current);
+        const type = recorder.mimeType || mimeType || "audio/webm";
+        const chunks = [...vnChunksRef.current];
+        const playOnceNow = vnPlayOnce;
+        const ttlNow = ttlSeconds;
+        cleanupVnRecorder();
+        if (action === "send" && chunks.length > 0) {
+          const blob = new Blob(chunks, { type });
+          onSendVoiceNote(blob, durationMs, ttlNow, playOnceNow);
+        }
+      };
+
+      vnStartedAtRef.current = Date.now();
+      setIsRecordingVn(true);
+      setVnElapsedMs(0);
+      vnTimerRef.current = setInterval(() => {
+        setVnElapsedMs(Date.now() - vnStartedAtRef.current);
+      }, 200);
+      recorder.start();
+    } catch {
+      cleanupVnRecorder();
+    }
+  };
+
+  const stopVoiceNoteRecording = (action: "send" | "cancel") => {
+    vnActionRef.current = action;
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
+    } else {
+      cleanupVnRecorder();
+    }
   };
 
   const beginWalkie = async (e: React.PointerEvent) => {
@@ -647,6 +950,7 @@ export function ChatRoomView({
                 key={msg.id}
                 msg={msg}
                 showSenderLabel={isGroup}
+                onVoiceNotePlayed={onVoiceNotePlayed}
               />
             ))
           )}
@@ -705,11 +1009,57 @@ export function ChatRoomView({
           )}
         </AnimatePresence>
 
-        {/* Bottom Input Bar with Self-Destruct Timer Selector */}
+        {/* Bottom Input Bar with Voice Note Recorder, Walkie-Talkie & Self-Destruct Timer */}
         <form
           onSubmit={handleSubmit}
           className="border-t border-slate-100 bg-white px-2.5 py-2.5 sm:px-4 sm:py-3 lg:px-6 safe-pb"
         >
+          {isRecordingVn ? (
+            <div className="mx-auto flex w-full max-w-4xl items-center gap-2">
+              <button
+                type="button"
+                onClick={() => stopVoiceNoteRecording("cancel")}
+                aria-label="Cancel voice note"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-red-50 text-[#EF4444] transition active:scale-95 sm:h-10 sm:w-10"
+              >
+                <Trash2 className="h-[17px] w-[17px]" />
+              </button>
+
+              <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-2xl border border-red-100 bg-red-50/50 px-3 sm:h-10">
+                <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[#EF4444]" />
+                <span className="font-mono text-[13px] font-bold text-[#1E293B]">
+                  {formatDurationClock(vnElapsedMs)}
+                </span>
+                <span className="truncate text-[11px] font-medium text-[#64748B]">
+                  Recording E2EE voice note...
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setVnPlayOnce((v) => !v)}
+                title="Play-Once: shred audio immediately after listening"
+                aria-label="Toggle Play-Once voice note"
+                className={`flex h-9 shrink-0 items-center gap-1 rounded-2xl px-2.5 text-[11px] font-bold transition active:scale-95 sm:h-10 ${
+                  vnPlayOnce
+                    ? "border border-amber-300 bg-amber-100 text-amber-800"
+                    : "bg-slate-100 text-slate-500"
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5" />
+                <span>1x</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => stopVoiceNoteRecording("send")}
+                aria-label="Send encrypted voice note"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#6366F1] text-white shadow-xs transition hover:bg-indigo-600 active:scale-95 sm:h-10 sm:w-10"
+              >
+                <Send className="h-[16px] w-[16px] sm:h-[17px] sm:w-[17px]" />
+              </button>
+            </div>
+          ) : (
           <div className="mx-auto flex w-full max-w-4xl items-center gap-1.5 sm:gap-2">
           <input
             ref={fileInputRef}
@@ -721,8 +1071,8 @@ export function ChatRoomView({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            aria-label="Attach photo or file"
-            title="Send encrypted photo or file over local P2P"
+            aria-label="Attach photo, video, or file"
+            title="Send encrypted photo, video, or file over local P2P"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-[#1E293B] transition hover:bg-slate-200/80 active:scale-95 sm:h-10 sm:w-10"
           >
             <Paperclip className="h-[16px] w-[16px] sm:h-[17px] sm:w-[17px]" />
@@ -753,7 +1103,7 @@ export function ChatRoomView({
             className="h-9 min-w-0 flex-1 rounded-2xl border border-slate-200/70 bg-slate-50 px-3 text-[13px] text-[#1E293B] placeholder:text-[#94A3B8] outline-none transition focus:border-indigo-300 focus:bg-white sm:h-10 sm:px-3.5 sm:text-[14px]"
           />
 
-          {draft.trim().length > 0 && (
+          {draft.trim().length > 0 ? (
             <button
               type="submit"
               aria-label="Send message"
@@ -761,6 +1111,18 @@ export function ChatRoomView({
             >
               <Send className="h-[16px] w-[16px] sm:h-[17px] sm:w-[17px]" />
             </button>
+          ) : (
+            onSendVoiceNote && (
+              <button
+                type="button"
+                onClick={() => void startVoiceNoteRecording()}
+                title="Record encrypted Voice Note (supports Play-Once 1x)"
+                aria-label="Record Voice Note"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-indigo-50 text-[#6366F1] transition hover:bg-indigo-100 active:scale-95 sm:h-10 sm:w-10"
+              >
+                <AudioLines className="h-[16px] w-[16px] sm:h-[17px] sm:w-[17px]" />
+              </button>
+            )
           )}
 
           <button
@@ -786,6 +1148,7 @@ export function ChatRoomView({
             <Mic className="h-[16px] w-[16px] sm:h-[17px] sm:w-[17px]" />
           </button>
           </div>
+          )}
         </form>
       </div>
     </div>

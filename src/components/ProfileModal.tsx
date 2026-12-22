@@ -8,6 +8,7 @@ import {
   Camera,
   Check,
   Copy,
+  EyeOff,
   Ghost,
   KeyRound,
   Lock,
@@ -20,6 +21,7 @@ import {
 import { AvatarBadge } from "@/components/AvatarBadge";
 import { ZirlaMascot } from "@/components/ZirlaMascot";
 import { AVATAR_PRESETS, compressAvatarImage } from "@/lib/avatars";
+import { isTurnConfigured } from "@/lib/webrtc-config";
 import type { SecuritySettings, UserProfile } from "@/types";
 
 interface ProfileModalProps {
@@ -37,6 +39,7 @@ interface ProfileModalProps {
       normalPin?: string | null;
       panicPin?: string | null;
       defaultGhostMode: boolean;
+      forceTurnRelay: boolean;
     };
   }) => Promise<void>;
   onResetIdentity: () => Promise<void>;
@@ -73,6 +76,10 @@ export function ProfileModal({
   const [defaultGhostMode, setDefaultGhostMode] = useState(
     security.defaultGhostMode
   );
+  const [forceTurnRelay, setForceTurnRelay] = useState(
+    Boolean(security.forceTurnRelay)
+  );
+  const turnReady = isTurnConfigured();
   const [normalPinInput, setNormalPinInput] = useState("");
   const [panicPinInput, setPanicPinInput] = useState("");
   const [clearNormalPin, setClearNormalPin] = useState(false);
@@ -155,6 +162,7 @@ export function ProfileModal({
               ? panicPinInput
               : undefined,
           defaultGhostMode,
+          forceTurnRelay,
         },
       });
       onClose();
@@ -419,6 +427,56 @@ export function ProfileModal({
                 }`}
               />
             </button>
+          </div>
+
+          {/* Hide My IP (Force TURN Relay) */}
+          <div className="rounded-2xl border border-slate-100 bg-[#F8F9FC] px-4 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <EyeOff className="mt-0.5 h-4 w-4 shrink-0 text-[#0052FF]" />
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-[13px] font-bold text-[#1E293B]">
+                      Hide My IP (Force TURN Relay)
+                    </p>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                        turnReady
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
+                          : "bg-amber-50 text-amber-700 border border-amber-200/80"
+                      }`}
+                    >
+                      {turnReady ? "TURN Ready" : "TURN Not Set"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Route online calls via TURN (<code>iceTransportPolicy: relay</code>) so
+                    peers never see your real IP address. Audio stays E2EE.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={forceTurnRelay}
+                onClick={() => setForceTurnRelay((v) => !v)}
+                className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                  forceTurnRelay ? "bg-[#0052FF]" : "bg-slate-200"
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 h-6 w-6 rounded-full bg-white shadow-xs transition-transform ${
+                    forceTurnRelay ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+            {forceTurnRelay && !turnReady && (
+              <p className="mt-2 rounded-xl border border-amber-100 bg-amber-50/70 px-3 py-1.5 text-[10px] font-medium text-amber-800">
+                Set <code>NEXT_PUBLIC_TURN_URL</code> in env to activate strict
+                IP hiding. Until then, online calls fall back to standard STUN.
+              </p>
+            )}
           </div>
 
           {/* App Lock PIN & Panic / Duress PIN */}

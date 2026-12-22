@@ -26,6 +26,7 @@ export interface SecuritySettings {
   normalPinHash?: string;
   panicPinHash?: string;
   defaultGhostMode: boolean;
+  forceTurnRelay?: boolean;
   updatedAt: number;
 }
 
@@ -102,7 +103,7 @@ export interface ChatMessage {
   sender: "me" | "peer";
   senderPeerId?: string;
   senderName?: string;
-  type: "text" | "file" | "image" | "walkie-talkie" | "system";
+  type: "text" | "file" | "image" | "video" | "voice-note" | "walkie-talkie" | "system";
   text?: string;
   fileName?: string;
   fileSize?: number;
@@ -111,6 +112,8 @@ export interface ChatMessage {
   fileBlob?: Blob;
   transferProgress?: number;
   durationMs?: number;
+  playOnce?: boolean;
+  played?: boolean;
   timestamp: number;
   delivered: boolean;
   read: boolean;
@@ -186,6 +189,8 @@ export type DataChannelPacket =
       totalChunks: number;
       timestamp: number;
       ttlSeconds?: SelfDestructTtl;
+      playOnce?: boolean;
+      durationMs?: number;
     }
   | {
       type: "FILE_CHUNK";
@@ -271,6 +276,8 @@ export type GroupInnerPayload =
       totalChunks: number;
       timestamp: number;
       ttlSeconds?: SelfDestructTtl;
+      playOnce?: boolean;
+      durationMs?: number;
     }
   | {
       kind: "file-chunk";

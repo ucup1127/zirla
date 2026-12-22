@@ -152,8 +152,20 @@ interface GroupIncomingFileBuffer {
   totalChunks: number;
   timestamp: number;
   ttlSeconds?: SelfDestructTtl;
+  playOnce?: boolean;
+  durationMs?: number;
   chunks: Array<Uint8Array<ArrayBuffer> | null>;
   receivedCount: number;
+}
+
+function classifyMediaMessageType(
+  mime: string,
+  name: string
+): "image" | "video" | "voice-note" | "file" {
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("audio/") && name.startsWith("vn-")) return "voice-note";
+  return "file";
 }
 
 export function ZirlaApp() {
@@ -568,20 +580,28 @@ export function ZirlaApp() {
           (await getPeer(peerId)) ?? peersRef.current.find((p) => p.id === peerId);
         const isViewing = activeConversationRef.current?.id === peerId;
         const now = Date.now();
-        const isImage = file.mime.startsWith("image/");
+        const msgType = classifyMediaMessageType(file.mime, file.name);
         const msg: ChatMessage = {
           id: file.fileId,
           peerId,
           sender: "peer",
-          type: isImage ? "image" : "file",
+          type: msgType,
           fileName: file.name,
           fileSize: file.size,
           fileMime: file.mime,
           fileBlob: file.blob,
+          durationMs: file.durationMs,
+          playOnce: file.playOnce,
+          played: false,
           timestamp: file.timestamp,
           delivered: true,
           read: isViewing,
-          readAt: isViewing ? now : undefined,
+          readAt:
+            msgType === "voice-note" && file.playOnce
+              ? undefined
+              : isViewing
+                ? now
+                : undefined,
           ttlSeconds: file.ttlSeconds,
           ephemeral: isGhostModeActive(peer),
         };
@@ -701,6 +721,8 @@ export function ZirlaApp() {
                 totalChunks: inner.totalChunks,
                 timestamp: inner.timestamp,
                 ttlSeconds: inner.ttlSeconds,
+                playOnce: inner.playOnce,
+                durationMs: inner.durationMs,
                 chunks: new Array<Uint8Array<ArrayBuffer> | null>(
                   inner.totalChunks
                 ).fill(null),
@@ -719,22 +741,30 @@ export function ZirlaApp() {
                 (c): c is Uint8Array<ArrayBuffer> => c !== null
               );
               const blob = new Blob(validChunks, { type: buf.mime });
-              const isImage = buf.mime.startsWith("image/");
+              const msgType = classifyMediaMessageType(buf.mime, buf.name);
               const msg: ChatMessage = {
                 id: buf.fileId,
                 peerId: group.id,
                 sender: "peer",
                 senderPeerId: packet.originPeerId,
                 senderName: buf.originName,
-                type: isImage ? "image" : "file",
+                type: msgType,
                 fileName: buf.name,
                 fileSize: buf.size,
                 fileMime: buf.mime,
                 fileBlob: blob,
+                durationMs: buf.durationMs,
+                playOnce: buf.playOnce,
+                played: false,
                 timestamp: buf.timestamp,
                 delivered: true,
                 read: isViewing,
-                readAt: isViewing ? now : undefined,
+                readAt:
+                  msgType === "voice-note" && buf.playOnce
+                    ? undefined
+                    : isViewing
+                      ? now
+                      : undefined,
                 ttlSeconds: buf.ttlSeconds,
                 ephemeral: ghost,
               };
@@ -1152,6 +1182,7 @@ export function ZirlaApp() {
         setShowSpotlightTour(true);
       }
       p2p.setLocalContext(loadedProfile, loadedIdentity);
+      p2p.setForceTurnRelay(Boolean(loadedSecurity.forceTurnRelay));
       await refreshLists();
       void connectHybridSignaling(loadedIdentity, loadedProfile);
 
@@ -1718,14 +1749,14 @@ export function ZirlaApp() {
           void wakeLockManager.release("transfer");
         }
 
-        const isImage = file.type.startsWith("image/");
+        const msgType = classifyMediaMessageType(file.type, file.name);
         const msg: ChatMessage = {
           id: fileId,
           peerId: activeGroup.id,
           sender: "me",
           senderPeerId: profile.fingerprint,
           senderName: profile.name,
-          type: isImage ? "image" : "file",
+          type: msgType,
           fileName: file.name,
           fileSize: file.size,
           fileMime: file.type,
@@ -1749,7 +1780,7 @@ export function ZirlaApp() {
       if (!activePeer) return;
       const isLive = p2pRef.current?.isPeerConnected(activePeer.id) ?? false;
       const ghost = isGhostModeActive(activePeer);
-      const isImage = file.type.startsWith("image/");
+      const msgType = classifyMediaMessageType(file.type, file.name);
 
       if (isLive && p2pRef.current) {
         void wakeLockManager.acquire("transfer");
@@ -1772,7 +1803,7 @@ export function ZirlaApp() {
         id: fileId,
         peerId: activePeer.id,
         sender: "me",
-        type: isImage ? "image" : "file",
+        type: msgType,
         fileName: file.name,
         fileSize: file.size,
         fileMime: file.type,
@@ -1801,6 +1832,202 @@ export function ZirlaApp() {
       refreshActiveDiskMessages,
       refreshLists,
       sendGroupRelayPayload,
+    ]
+  );
+
+  const handleSendVoiceNote = useCallback(
+    async (
+      blob: Blob,
+      durationMs: number,
+      ttlSeconds: SelfDestructTtl,
+      playOnce: boolean
+    ) => {
+      const ext = blob.type.includes("mp4")
+        ? "m4a"
+        : blob.type.includes("ogg")
+          ? "ogg"
+          : "webm";
+      const randomToken = Math.random().toString(36).slice(2, 10);
+      // Generic randomized filename strips device/timestamp metadata
+      const file = new File([blob], `vn-${randomToken}.${ext}`, {
+        type: blob.type || "audio/webm",
+      });
+      const fileId = `vn-${Date.now()}-${randomToken}`;
+      const now = Date.now();
+
+      if (activeGroup && profile) {
+        const ghost = isGhostModeActive(activeGroup);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const totalChunks = Math.max(
+          1,
+          Math.ceil(bytes.byteLength / GROUP_FILE_CHUNK_SIZE)
+        );
+        let sentLive = false;
+        void wakeLockManager.acquire("transfer");
+        try {
+          sentLive = await sendGroupRelayPayload(activeGroup, `${fileId}-meta`, {
+            kind: "file-meta",
+            fileId,
+            name: file.name,
+            size: file.size,
+            mime: file.type,
+            totalChunks,
+            timestamp: now,
+            ttlSeconds,
+            playOnce,
+            durationMs,
+          });
+          if (sentLive) {
+            for (let i = 0; i < totalChunks; i++) {
+              const start = i * GROUP_FILE_CHUNK_SIZE;
+              const end = Math.min(bytes.byteLength, start + GROUP_FILE_CHUNK_SIZE);
+              await sendGroupRelayPayload(activeGroup, `${fileId}-c-${i}`, {
+                kind: "file-chunk",
+                fileId,
+                index: i,
+                data: bytesToBase64(bytes.subarray(start, end)),
+              });
+            }
+            await sendGroupRelayPayload(activeGroup, `${fileId}-done`, {
+              kind: "file-complete",
+              fileId,
+            });
+          }
+        } finally {
+          void wakeLockManager.release("transfer");
+        }
+
+        const msg: ChatMessage = {
+          id: fileId,
+          peerId: activeGroup.id,
+          sender: "me",
+          senderPeerId: profile.fingerprint,
+          senderName: profile.name,
+          type: "voice-note",
+          fileName: file.name,
+          fileSize: file.size,
+          fileMime: file.type,
+          fileBlob: file,
+          durationMs,
+          playOnce,
+          played: false,
+          timestamp: now,
+          delivered: sentLive,
+          deliveryStatus: sentLive ? "sent" : "queued",
+          read: false,
+          ttlSeconds,
+          ephemeral: ghost,
+        };
+        if (ghost) {
+          appendGhostMessage(activeGroup.id, msg);
+        } else {
+          await addMessage(msg);
+          await refreshActiveDiskMessages(activeGroup.id);
+          await refreshLists();
+        }
+        return;
+      }
+
+      if (!activePeer) return;
+      const isLive = p2pRef.current?.isPeerConnected(activePeer.id) ?? false;
+      const ghost = isGhostModeActive(activePeer);
+      if (isLive && p2pRef.current) {
+        void wakeLockManager.acquire("transfer");
+        try {
+          await p2pRef.current.sendFile(activePeer.id, file, fileId, ttlSeconds, {
+            playOnce,
+            durationMs,
+          });
+        } finally {
+          void wakeLockManager.release("transfer");
+        }
+      } else {
+        showToast("Voice note saved locally (connect P2P to send audio)");
+      }
+
+      const msg: ChatMessage = {
+        id: fileId,
+        peerId: activePeer.id,
+        sender: "me",
+        type: "voice-note",
+        fileName: file.name,
+        fileSize: file.size,
+        fileMime: file.type,
+        fileBlob: file,
+        durationMs,
+        playOnce,
+        played: false,
+        timestamp: now,
+        delivered: isLive,
+        deliveryStatus: isLive ? "sent" : "queued",
+        read: false,
+        ttlSeconds,
+        ephemeral: ghost,
+      };
+      if (ghost) {
+        appendGhostMessage(activePeer.id, msg);
+      } else {
+        await addMessage(msg);
+        await refreshActiveDiskMessages(activePeer.id);
+        await refreshLists();
+      }
+    },
+    [
+      activeGroup,
+      activePeer,
+      appendGhostMessage,
+      isGhostModeActive,
+      profile,
+      refreshActiveDiskMessages,
+      refreshLists,
+      sendGroupRelayPayload,
+      showToast,
+    ]
+  );
+
+  const handleVoiceNotePlayed = useCallback(
+    async (messageId: string, playOnce: boolean) => {
+      const convId = activeConversationRef.current?.id;
+      if (!convId) return;
+      const now = Date.now();
+      const target = activeGroup ?? activePeer;
+      const ghost = isGhostModeActive(target);
+
+      if (playOnce) {
+        // Immediately wipe audio blob & object URL once playback ends
+        blobUrlRegistry.revoke(messageId);
+        if (ghost) {
+          updateGhostMessage(convId, messageId, {
+            played: true,
+            fileBlob: undefined,
+            fileDataUrl: undefined,
+            readAt: now,
+          });
+        } else {
+          await updateMessage(messageId, {
+            played: true,
+            fileBlob: undefined,
+            fileDataUrl: undefined,
+            readAt: now,
+          });
+          await refreshActiveDiskMessages(convId);
+        }
+        showToast("Play-Once voice note shredded");
+      } else {
+        if (ghost) {
+          updateGhostMessage(convId, messageId, { readAt: now });
+        } else {
+          await updateMessage(messageId, { readAt: now });
+        }
+      }
+    },
+    [
+      activeGroup,
+      activePeer,
+      isGhostModeActive,
+      refreshActiveDiskMessages,
+      showToast,
+      updateGhostMessage,
     ]
   );
 
@@ -2077,6 +2304,7 @@ export function ZirlaApp() {
       normalPin?: string | null;
       panicPin?: string | null;
       defaultGhostMode: boolean;
+      forceTurnRelay: boolean;
     };
   }) => {
     const [updatedProfile, updatedSecurity] = await Promise.all([
@@ -2085,6 +2313,7 @@ export function ZirlaApp() {
     ]);
     setProfile(updatedProfile);
     setSecurity(updatedSecurity);
+    p2pRef.current?.setForceTurnRelay(Boolean(updatedSecurity.forceTurnRelay));
     p2pRef.current?.broadcastProfileUpdate(updatedProfile);
     showToast("Profile & security saved (AES-256 synced)");
   };
@@ -2311,6 +2540,8 @@ export function ZirlaApp() {
               onToggleGhost={handleToggleGhost}
               onSendMessage={handleSendMessage}
               onSendFile={handleSendFile}
+              onSendVoiceNote={handleSendVoiceNote}
+              onVoiceNotePlayed={handleVoiceNotePlayed}
               onTypingChange={handleTypingChange}
               onWalkieStart={handleWalkieStart}
               onWalkieStop={handleWalkieStop}

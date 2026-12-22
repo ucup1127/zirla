@@ -186,6 +186,8 @@ export interface PeerConnectionCallbacks {
       blob: Blob;
       timestamp: number;
       ttlSeconds?: SelfDestructTtl;
+      playOnce?: boolean;
+      durationMs?: number;
     }
   ) => void;
 }
@@ -198,6 +200,8 @@ interface IncomingFileBuffer {
   totalChunks: number;
   timestamp: number;
   ttlSeconds?: SelfDestructTtl;
+  playOnce?: boolean;
+  durationMs?: number;
   chunks: Array<Uint8Array<ArrayBuffer> | null>;
   receivedCount: number;
 }
@@ -301,6 +305,7 @@ export class LocalP2PManager {
   private sessions = new Map<string, PeerSession>();
   private localProfile: UserProfile | null = null;
   private localIdentity: IdentityKeyRecord | null = null;
+  private forceTurnRelay = false;
   private callbacks: PeerConnectionCallbacks;
   private localMicStream: MediaStream | null = null;
   private visibilityListener: (() => void) | null = null;
@@ -573,7 +578,8 @@ export class LocalP2PManager {
     peerId: string,
     file: File,
     fileId: string,
-    ttlSeconds?: SelfDestructTtl
+    ttlSeconds?: SelfDestructTtl,
+    meta?: { playOnce?: boolean; durationMs?: number }
   ): Promise<void> {
     const session = this.findSessionByPeerId(peerId);
     if (!session || !session.dc || session.dc.readyState !== "open" || !session.aesKey) {
@@ -595,6 +601,8 @@ export class LocalP2PManager {
       totalChunks,
       timestamp,
       ttlSeconds,
+      playOnce: meta?.playOnce,
+      durationMs: meta?.durationMs,
     });
 
     // Wait for FILE_META to flush before streaming binary chunks
@@ -974,12 +982,18 @@ export class LocalP2PManager {
     }
   }
 
+  public setForceTurnRelay(enabled: boolean) {
+    this.forceTurnRelay = enabled;
+  }
+
   private createSession(
     id: string,
     peerId: string,
     mode: NetworkMode = NetworkMode.OFFLINE_LOCAL
   ): PeerSession {
-    const pc = new RTCPeerConnection(getRtcConfiguration(mode));
+    const pc = new RTCPeerConnection(
+      getRtcConfiguration(mode, { forceTurnRelay: this.forceTurnRelay })
+    );
 
     const remoteStream = new MediaStream();
 
@@ -1249,6 +1263,8 @@ export class LocalP2PManager {
           totalChunks: packet.totalChunks,
           timestamp: packet.timestamp,
           ttlSeconds: packet.ttlSeconds,
+          playOnce: packet.playOnce,
+          durationMs: packet.durationMs,
           chunks: new Array<Uint8Array<ArrayBuffer> | null>(packet.totalChunks).fill(
             null
           ),
@@ -1286,6 +1302,8 @@ export class LocalP2PManager {
           blob,
           timestamp: buf.timestamp,
           ttlSeconds: buf.ttlSeconds,
+          playOnce: buf.playOnce,
+          durationMs: buf.durationMs,
         });
         break;
       }

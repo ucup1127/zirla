@@ -115,6 +115,7 @@ export async function saveSecuritySettings(options: {
   normalPin?: string | null;
   panicPin?: string | null;
   defaultGhostMode?: boolean;
+  forceTurnRelay?: boolean;
 }): Promise<SecuritySettings> {
   const db = await getDB();
   const current = await getSecuritySettings();
@@ -143,6 +144,10 @@ export async function saveSecuritySettings(options: {
       options.defaultGhostMode !== undefined
         ? options.defaultGhostMode
         : current.defaultGhostMode,
+    forceTurnRelay:
+      options.forceTurnRelay !== undefined
+        ? options.forceTurnRelay
+        : current.forceTurnRelay,
     updatedAt: Date.now(),
   };
 

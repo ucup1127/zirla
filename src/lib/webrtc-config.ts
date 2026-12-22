@@ -59,12 +59,23 @@ export function getIceServers(
 }
 
 export function getRtcConfiguration(
-  mode: NetworkMode = NetworkMode.ONLINE_P2P
+  mode: NetworkMode = NetworkMode.ONLINE_P2P,
+  options?: { forceTurnRelay?: boolean }
 ): RTCConfiguration {
   if (mode === NetworkMode.OFFLINE_LOCAL) {
     return {
       iceServers: [],
       iceCandidatePoolSize: 0,
+    };
+  }
+
+  // Hide My IP mode: only emit TURN relay candidates so peers never see your direct IP.
+  // Requires NEXT_PUBLIC_TURN_URL to be configured so calls are never silently broken.
+  if (options?.forceTurnRelay && isTurnConfigured()) {
+    return {
+      iceServers: getTurnIceServers(),
+      iceTransportPolicy: "relay",
+      iceCandidatePoolSize: 2,
     };
   }
 
