@@ -21,11 +21,13 @@ import {
 } from "@/lib/crypto";
 import { networkManager, NetworkMode } from "@/lib/network-manager";
 import { HybridSignalingClient } from "@/lib/signaling";
+import type { DecodedZirlaInvite } from "@/lib/invite";
 import {
   getAllContacts,
   getAllOutboxItems,
   queueOfflineMessage,
   shredHybridStorage,
+  upsertContact,
 } from "@/lib/storage";
 import {
   addMessage,
@@ -110,6 +112,13 @@ const SasVerificationModal = dynamic(
     ),
   { ssr: false }
 );
+const AddFriendOnlineModal = dynamic(
+  () =>
+    import("@/components/AddFriendOnlineModal").then(
+      (m) => m.AddFriendOnlineModal
+    ),
+  { ssr: false }
+);
 
 const ONBOARDING_COMPLETED_KEY = "zirla_onboarding_completed";
 const SPOTLIGHT_TOUR_DONE_KEY = "zirla_spotlight_tour_done";
@@ -183,6 +192,8 @@ export function ZirlaApp() {
 
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showPairingModal, setShowPairingModal] = useState(false);
+  const [showAddFriendModal, setShowAddFriendModal] = useState(false);
+  const [pendingInviteCode, setPendingInviteCode] = useState("");
   const [showNewGroupModal, setShowNewGroupModal] = useState(false);
   const [sasVerifyPeerId, setSasVerifyPeerId] = useState<string | null>(null);
   const [sasVerifiedMap, setSasVerifiedMap] = useState<Record<string, boolean>>({});
@@ -1143,6 +1154,19 @@ export function ZirlaApp() {
       p2p.setLocalContext(loadedProfile, loadedIdentity);
       await refreshLists();
       void connectHybridSignaling(loadedIdentity, loadedProfile);
+
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        const addCode = params.get("add");
+        if (addCode && addCode.startsWith("ZRL1:")) {
+          setPendingInviteCode(addCode);
+          setShowAddFriendModal(true);
+          params.delete("add");
+          const nextSearch = params.toString();
+          const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+          window.history.replaceState({}, "", cleanUrl);
+        }
+      }
     };
     void boot();
 
@@ -2101,6 +2125,60 @@ export function ZirlaApp() {
     setIsLocked(false);
   };
 
+  const handleAddOnlineFriend = useCallback(
+    async (invite: DecodedZirlaInvite) => {
+      const now = Date.now();
+      const existing = await getPeer(invite.zirlaId);
+      const peerRecord: Peer = existing
+        ? {
+            ...existing,
+            name: invite.name || existing.name,
+            status: invite.status || existing.status,
+            avatarPresetId: invite.avatarPresetId || existing.avatarPresetId,
+            ecdhPublicKeyJwk: invite.ecdhPublicKeyJwk,
+          }
+        : {
+            id: invite.zirlaId,
+            fingerprint: invite.shortId,
+            name: invite.name,
+            status: invite.status,
+            avatarPresetId: invite.avatarPresetId,
+            profileVersion: 1,
+            ecdhPublicKeyJwk: invite.ecdhPublicKeyJwk,
+            isOnline: false,
+            isArchived: false,
+            isPinned: false,
+            ephemeralMode: Boolean(securityRef.current?.defaultGhostMode),
+            lastMessageText: "Added via online invite code",
+            lastMessageAt: now,
+            lastMessageSender: "peer",
+            lastMessageDelivered: true,
+            unreadCount: 0,
+            createdAt: now,
+          };
+
+      await Promise.all([
+        upsertPeer(peerRecord),
+        upsertContact({
+          zirlaId: invite.zirlaId,
+          name: invite.name,
+          status: invite.status,
+          avatarPresetId: invite.avatarPresetId,
+          publicKeyPem: invite.publicKeyPem,
+          ecdhPublicKeyJwk: invite.ecdhPublicKeyJwk,
+          sasVerified: false,
+          lastSeenAt: now,
+          createdAt: existing?.createdAt ?? now,
+        }),
+      ]);
+
+      await refreshLists();
+      await handleSelectPeer(peerRecord);
+      showToast(`Added ${invite.name} (${invite.shortId})`);
+    },
+    [handleSelectPeer, refreshLists, showToast]
+  );
+
   const handleCompleteOnboarding = useCallback(() => {
     if (typeof window !== "undefined") {
       localStorage.setItem(ONBOARDING_COMPLETED_KEY, "true");
@@ -2178,6 +2256,10 @@ export function ZirlaApp() {
             queuedCount={queuedCount}
             onOpenProfile={() => setShowProfileModal(true)}
             onOpenPairing={() => setShowPairingModal(true)}
+            onOpenAddFriend={() => {
+              setPendingInviteCode("");
+              setShowAddFriendModal(true);
+            }}
             onOpenNewGroup={() => setShowNewGroupModal(true)}
             onSelectPeer={handleSelectPeer}
             onSelectGroup={handleSelectGroup}
@@ -2250,6 +2332,16 @@ export function ZirlaApp() {
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
+                    onClick={() => {
+                      setPendingInviteCode("");
+                      setShowAddFriendModal(true);
+                    }}
+                    className="inline-flex h-11 items-center justify-center rounded-2xl bg-[#6366F1] px-5 text-[13px] font-semibold text-white shadow-sm transition hover:bg-indigo-600 active:scale-95"
+                  >
+                    Add Friend Online
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setShowPairingModal(true)}
                     className="inline-flex h-11 items-center justify-center rounded-2xl bg-[#1E293B] px-5 text-[13px] font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-95"
                   >
@@ -2302,6 +2394,20 @@ export function ZirlaApp() {
             connectedPeerIds={connectedPeerIds}
             onClose={() => setShowNewGroupModal(false)}
             onCreateGroup={handleCreateGroup}
+          />
+        )}
+
+        {showAddFriendModal && (
+          <AddFriendOnlineModal
+            profile={profile}
+            identity={identity}
+            initialTab={pendingInviteCode ? "add" : "share"}
+            initialCode={pendingInviteCode}
+            onClose={() => {
+              setShowAddFriendModal(false);
+              setPendingInviteCode("");
+            }}
+            onAddFriend={handleAddOnlineFriend}
           />
         )}
 

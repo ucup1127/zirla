@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Archive, QrCode, Search, ShieldCheck, Users, WifiOff } from "lucide-react";
+import { Archive, QrCode, Search, ShieldCheck, UserPlus, Users, WifiOff } from "lucide-react";
 import { AvatarBadge } from "@/components/AvatarBadge";
 import { ChatListRow } from "@/components/ChatListRow";
 import { EmptyChatsState } from "@/components/EmptyChatsState";
@@ -19,6 +19,7 @@ interface HomeViewProps {
   queuedCount?: number;
   onOpenProfile: () => void;
   onOpenPairing: () => void;
+  onOpenAddFriend?: () => void;
   onOpenNewGroup: () => void;
   onSelectPeer: (peer: Peer) => void;
   onSelectGroup: (group: GroupChat) => void;
@@ -41,6 +42,7 @@ export const HomeView = React.memo(function HomeView({
   queuedCount = 0,
   onOpenProfile,
   onOpenPairing,
+  onOpenAddFriend,
   onOpenNewGroup,
   onSelectPeer,
   onSelectGroup,
@@ -187,6 +189,19 @@ export const HomeView = React.memo(function HomeView({
             />
           </div>
 
+          {onOpenAddFriend && (
+            <button
+              type="button"
+              onClick={onOpenAddFriend}
+              aria-label="Add friend online via invite code"
+              title="Add friend online via Zirla ID or Invite Code"
+              className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-[#6366F1] px-3 text-[12px] font-semibold text-white shadow-sm transition hover:bg-indigo-600 active:scale-95 sm:h-12 sm:px-3.5 sm:text-[13px]"
+            >
+              <UserPlus className="h-4 w-4" strokeWidth={2.2} />
+              <span className="hidden min-[360px]:inline">Add</span>
+            </button>
+          )}
+
           <button
             type="button"
             data-tour-id="tour-pair-offline"
@@ -196,7 +211,7 @@ export const HomeView = React.memo(function HomeView({
           >
             <QrCode className="h-4 w-4 text-emerald-400" strokeWidth={2.2} />
             <span className="hidden min-[330px]:inline">Pair</span>
-            <span className="hidden sm:inline">Offline</span>
+            <span className="hidden sm:inline lg:hidden xl:inline">Offline</span>
           </button>
         </div>
       </header>
