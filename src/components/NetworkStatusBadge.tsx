@@ -4,13 +4,17 @@ import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Activity,
+  Check,
   Clock,
+  Copy,
+  Fingerprint,
   Globe,
   Radio,
   ShieldCheck,
   WifiOff,
   X,
 } from "lucide-react";
+import { formatShortZirlaId } from "@/lib/crypto";
 import {
   networkManager,
   NetworkMode,
@@ -20,12 +24,14 @@ import {
 interface NetworkStatusBadgeProps {
   peerId?: string;
   queuedCount?: number;
+  zirlaId?: string;
   className?: string;
 }
 
 export const NetworkStatusBadge = React.memo(function NetworkStatusBadge({
   peerId,
   queuedCount = 0,
+  zirlaId,
   className = "",
 }: NetworkStatusBadgeProps) {
   const [snapshot, setSnapshot] = useState<NetworkStatusSnapshot>(() =>
@@ -33,6 +39,20 @@ export const NetworkStatusBadge = React.memo(function NetworkStatusBadge({
   );
   const [showDetails, setShowDetails] = useState(false);
   const [forcedLocal, setForcedLocal] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+
+  const handleCopyZirlaId = async () => {
+    if (!zirlaId || typeof navigator === "undefined" || !navigator.clipboard) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(zirlaId);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 1800);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+  };
 
   useEffect(() => {
     return networkManager.subscribe(setSnapshot);
@@ -111,6 +131,43 @@ export const NetworkStatusBadge = React.memo(function NetworkStatusBadge({
               </div>
 
               <div className="mt-4 space-y-2.5">
+                {zirlaId && (
+                  <div className="rounded-2xl border border-slate-100 bg-[#F8F9FC] px-4 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[13px] font-semibold text-[#1E293B]">
+                        <Fingerprint className="h-4 w-4 text-[#0052FF]" />
+                        <span>Your Zirla ID</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCopyZirlaId}
+                        aria-label="Copy Zirla ID"
+                        className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E293B] transition active:scale-95"
+                      >
+                        {copiedId ? (
+                          <>
+                            <Check className="h-3 w-3 text-[#22C55E]" />
+                            <span className="text-emerald-700">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3 text-slate-500" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 border border-slate-100">
+                      <code className="font-mono text-[12px] font-bold text-[#1E293B]">
+                        {formatShortZirlaId(zirlaId)}
+                      </code>
+                      <code className="truncate font-mono text-[10px] text-[#64748B]">
+                        {zirlaId}
+                      </code>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between rounded-2xl border border-slate-100 bg-[#F8F9FC] px-4 py-3">
                   <div className="flex items-center gap-2.5 text-[13px] font-semibold text-[#1E293B]">
                     <Radio className="h-4 w-4 text-[#0052FF]" />

@@ -48,6 +48,7 @@ interface ChatRoomViewProps {
   isPeerWalkieActive: boolean;
   activeTransfers: ActiveFileTransfer[];
   queuedCount?: number;
+  zirlaId?: string;
   isPeerSasVerified?: boolean;
   onOpenSasVerify?: () => void;
   onBack: () => void;
@@ -344,6 +345,7 @@ export function ChatRoomView({
   isPeerWalkieActive,
   activeTransfers,
   queuedCount = 0,
+  zirlaId,
   isPeerSasVerified = false,
   onOpenSasVerify,
   onBack,
@@ -574,6 +576,7 @@ export function ChatRoomView({
           <NetworkStatusBadge
             peerId={peer?.id}
             queuedCount={queuedCount}
+            zirlaId={zirlaId}
             className="py-0.5 text-[10px]"
           />
         </div>

@@ -6,6 +6,10 @@ node_modules/
 dist/
 out/
 
+# Environment variables (keep secrets out of git)
+.env*.local
+.env.example
+
 # System & Debug files
 .DS_Store
 npm-debug.log*

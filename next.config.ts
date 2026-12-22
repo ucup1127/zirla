@@ -32,11 +32,22 @@ function buildStrictCsp(): string {
     ? "'self' 'unsafe-inline' 'unsafe-eval'"
     : "'self' 'unsafe-inline'";
 
-  const connectSet = new Set<string>(["'self'", "blob:", "data:"]);
+  const connectSet = new Set<string>([
+    "'self'",
+    "blob:",
+    "data:",
+    "wss://zirla-ws.luthfiyusuf.me",
+    "https://zirla-ws.luthfiyusuf.me",
+  ]);
   for (const origin of extractAllowedOrigins(
     process.env.NEXT_PUBLIC_SIGNALING_URL
   )) {
     connectSet.add(origin);
+    if (origin.startsWith("wss://")) {
+      connectSet.add(origin.replace(/^wss:/i, "https:"));
+    } else if (origin.startsWith("ws://")) {
+      connectSet.add(origin.replace(/^ws:/i, "http:"));
+    }
   }
   for (const origin of extractAllowedOrigins(process.env.NEXT_PUBLIC_TURN_URL)) {
     connectSet.add(origin);
@@ -50,6 +61,7 @@ function buildStrictCsp(): string {
     "img-src 'self' blob: data:",
     "media-src 'self' blob: data:",
     "font-src 'self' data:",
+    "manifest-src 'self' https://vercel.com",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

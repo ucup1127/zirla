@@ -1,5 +1,9 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import { generateIdentityKeys } from "@/lib/crypto";
+import {
+  deriveZirlaId,
+  exportPublicKeyToPem,
+  generateIdentityKeys,
+} from "@/lib/crypto";
 import type {
   ContactRecord,
   HybridIdentityRecord,
@@ -115,12 +119,31 @@ export async function initHybridIdentity(initialProfile?: {
   avatarPresetId?: string;
 }): Promise<HybridIdentityRecord> {
   const existing = await getStoredIdentity();
-  if (existing) return existing;
+  if (existing) {
+    if (!existing.keys.ecdsaPublicKeyPem || !existing.keys.zirlaId) {
+      const ecdsaPublicKeyPem =
+        existing.keys.ecdsaPublicKeyPem ??
+        (await exportPublicKeyToPem(existing.keys.ecdsaPublicKeyJwk, "ECDSA"));
+      const zirlaId =
+        existing.keys.zirlaId ?? (await deriveZirlaId(ecdsaPublicKeyPem));
+      const upgraded: HybridIdentityRecord = {
+        ...existing,
+        keys: {
+          ...existing.keys,
+          ecdsaPublicKeyPem,
+          zirlaId,
+        },
+        updatedAt: Date.now(),
+      };
+      return saveStoredIdentity(upgraded);
+    }
+    return existing;
+  }
 
   const keys = await generateIdentityKeys();
   const record: HybridIdentityRecord = {
     id: PRIMARY_IDENTITY_KEY,
-    zirlaId: keys.fingerprint,
+    zirlaId: keys.zirlaId ?? keys.fingerprint,
     keys,
     profile: {
       name: initialProfile?.name ?? "Zirla User",
@@ -173,6 +196,57 @@ export async function getAllContacts(): Promise<ContactRecord[]> {
   const db = await getStorageDB();
   const list = await db.getAllFromIndex("contacts", "by-last-seen");
   return list.reverse();
+}
+
+export async function getVerifiedContacts(): Promise<ContactRecord[]> {
+  const contacts = await getAllContacts();
+  return contacts.filter((c) => c.sasVerified);
+}
+
+/**
+ * Updates a contact's public keys (`publicKeyPem` and/or `ecdhPublicKeyJwk`).
+ * Automatically revokes SAS verification if either key changes (anti-MitM safeguard).
+ */
+export async function updateContactPublicKeys(
+  zirlaId: string,
+  keys: {
+    publicKeyPem?: string;
+    ecdhPublicKeyJwk?: JsonWebKey;
+    ecdsaPublicKeyJwk?: JsonWebKey;
+  }
+): Promise<ContactRecord | undefined> {
+  const db = await getStorageDB();
+  const existing = await db.get("contacts", zirlaId);
+  if (!existing) return undefined;
+
+  const pemChanged =
+    keys.publicKeyPem !== undefined &&
+    existing.publicKeyPem !== undefined &&
+    keys.publicKeyPem.trim() !== existing.publicKeyPem.trim();
+  const ecdhChanged =
+    keys.ecdhPublicKeyJwk !== undefined &&
+    (existing.ecdhPublicKeyJwk.x !== keys.ecdhPublicKeyJwk.x ||
+      existing.ecdhPublicKeyJwk.y !== keys.ecdhPublicKeyJwk.y);
+  const keyChanged = pemChanged || ecdhChanged;
+
+  const updated: ContactRecord = {
+    ...existing,
+    publicKeyPem: keys.publicKeyPem ?? existing.publicKeyPem,
+    ecdhPublicKeyJwk: keys.ecdhPublicKeyJwk ?? existing.ecdhPublicKeyJwk,
+    ecdsaPublicKeyJwk: keys.ecdsaPublicKeyJwk ?? existing.ecdsaPublicKeyJwk,
+    ...(keyChanged
+      ? {
+          sasVerified: false,
+          sasDigits: undefined,
+          sasEmojis: undefined,
+          verifiedAt: undefined,
+        }
+      : {}),
+    lastSeenAt: Date.now(),
+  };
+
+  await db.put("contacts", updated);
+  return updated;
 }
 
 export async function markContactSasVerified(
@@ -296,6 +370,13 @@ export async function deleteStoredMessage(messageId: string): Promise<void> {
   await db.delete("messages", messageId);
 }
 
+export async function getMessagesByStatus(
+  status: MessageDeliveryStatus
+): Promise<StoredHybridMessage[]> {
+  const db = await getStorageDB();
+  return db.getAllFromIndex("messages", "by-status", status);
+}
+
 export async function clearStoredMessagesForPeer(peerId: string): Promise<void> {
   const db = await getStorageDB();
   const tx = db.transaction(["messages", "outbox"], "readwrite");
@@ -352,6 +433,11 @@ export async function getOutboxItemsForPeer(
 export async function getAllOutboxItems(): Promise<OutboxQueueItem[]> {
   const db = await getStorageDB();
   return db.getAllFromIndex("outbox", "by-timestamp");
+}
+
+export async function getOutboxCount(): Promise<number> {
+  const db = await getStorageDB();
+  return db.count("outbox");
 }
 
 export async function recordOutboxAttempt(

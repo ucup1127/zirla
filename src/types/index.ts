@@ -11,6 +11,8 @@ export type AvatarPreset = {
 export interface IdentityKeyRecord {
   id: string;
   fingerprint: string;
+  zirlaId?: string;
+  ecdsaPublicKeyPem?: string;
   ecdsaPublicKeyJwk: JsonWebKey;
   ecdsaPrivateKeyJwk: JsonWebKey;
   ecdhPublicKeyJwk: JsonWebKey;
@@ -321,6 +323,7 @@ export interface ContactRecord {
   status?: string;
   avatarBase64?: string;
   avatarPresetId?: string;
+  publicKeyPem?: string;
   ecdhPublicKeyJwk: JsonWebKey;
   ecdsaPublicKeyJwk?: JsonWebKey;
   sasVerified: boolean;
@@ -335,6 +338,7 @@ export interface StoredHybridMessage {
   id: string;
   peerId: string;
   sender: "me" | "peer";
+  content?: string;
   ciphertext?: string;
   iv?: string;
   plaintext?: string;

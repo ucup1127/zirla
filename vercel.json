@@ -5,6 +5,10 @@
       "source": "/(.*)",
       "headers": [
         {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self' blob: data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data: wss://zirla-ws.luthfiyusuf.me https://zirla-ws.luthfiyusuf.me; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self' data:; manifest-src 'self' https://vercel.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
+        },
+        {
           "key": "X-Content-Type-Options",
           "value": "nosniff"
         },

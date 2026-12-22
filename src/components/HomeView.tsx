@@ -12,6 +12,7 @@ import type { GroupChat, Peer, UserProfile } from "@/types";
 
 interface HomeViewProps {
   profile: UserProfile;
+  zirlaId?: string;
   peers: Peer[];
   groups: GroupChat[];
   connectedPeerIds: string[];
@@ -33,6 +34,7 @@ type UnifiedListItem =
 
 export const HomeView = React.memo(function HomeView({
   profile,
+  zirlaId,
   peers,
   groups,
   connectedPeerIds,
@@ -122,7 +124,10 @@ export const HomeView = React.memo(function HomeView({
                   Zirla
                 </span>
               </div>
-              <NetworkStatusBadge queuedCount={queuedCount} />
+              <NetworkStatusBadge
+                queuedCount={queuedCount}
+                zirlaId={zirlaId ?? profile.fingerprint}
+              />
             </div>
             <h1 className="text-[28px] font-bold leading-[1.15] tracking-tight text-slate-900">
               Connect With

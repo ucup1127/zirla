@@ -1042,6 +1042,12 @@ export function ZirlaApp() {
     [peers, callState.peerId]
   );
 
+  const sasVerifyPeer = useMemo(
+    () =>
+      sasVerifyPeerId ? peers.find((p) => p.id === sasVerifyPeerId) ?? null : null,
+    [peers, sasVerifyPeerId]
+  );
+
   const handleSelectPeer = useCallback(
     async (peer: Peer) => {
       setActiveConversation({ kind: "peer", id: peer.id });
@@ -1929,10 +1935,6 @@ export function ZirlaApp() {
   }
 
   const activeConvId = activeConversation?.id ?? "";
-  const sasVerifyPeer = useMemo(
-    () => (sasVerifyPeerId ? peers.find((p) => p.id === sasVerifyPeerId) ?? null : null),
-    [peers, sasVerifyPeerId]
-  );
 
   return (
     <>
@@ -1962,6 +1964,7 @@ export function ZirlaApp() {
           }
           activeTransfers={transfersByPeer[activeConvId] ?? []}
           queuedCount={queuedCount}
+          zirlaId={identity?.zirlaId ?? identity?.fingerprint ?? profile.fingerprint}
           isPeerSasVerified={activePeer ? Boolean(sasVerifiedMap[activePeer.id]) : false}
           onOpenSasVerify={
             activePeer ? () => setSasVerifyPeerId(activePeer.id) : undefined
@@ -1979,6 +1982,7 @@ export function ZirlaApp() {
       ) : (
         <HomeView
           profile={profile}
+          zirlaId={identity?.zirlaId ?? identity?.fingerprint ?? profile.fingerprint}
           peers={peers}
           groups={groups}
           connectedPeerIds={connectedPeerIds}

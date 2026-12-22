@@ -1,4 +1,9 @@
-import { signWithIdentity } from "@/lib/crypto";
+import {
+  decryptMessage,
+  deriveSessionKey,
+  exportPublicKeyToPem,
+  signNonce,
+} from "@/lib/crypto";
 import { networkManager } from "@/lib/network-manager";
 import {
   getAllOutboxItems,
@@ -124,6 +129,8 @@ export class LocalWebSocketSignaler {
  * 2. HYBRID ONLINE SIGNALING CLIENT (Challenge-Response + WebRTC + Store-Forward)
  * ============================================================================ */
 
+export const DEFAULT_SIGNALING_URL = "wss://zirla-ws.luthfiyusuf.me";
+
 export interface StoreAndForwardPayload {
   messageId: string;
   ciphertext: string;
@@ -138,37 +145,48 @@ export interface IncomingRelayMessage extends StoreAndForwardPayload {
   from: string;
 }
 
+export interface DecryptedRelayMessage {
+  relayId: string;
+  from: string;
+  messageId: string;
+  plaintext: string;
+  senderPubKey: JsonWebKey;
+  signature?: string;
+  timestamp: number;
+}
+
 export type HybridServerFrame =
-  | { type: "auth:challenge"; nonce: string }
-  | { type: "auth:ok"; zirlaId: string }
-  | { type: "auth:error"; message: string }
+  | { type: "challenge"; nonce: string }
+  | { type: "auth_ok"; zirlaId: string }
+  | { type: "auth_error"; message: string }
   | { type: "pong"; sentAt: number }
   | { type: "peer:status"; peerId: string; online: boolean }
+  | { type: "peer_offline"; targetId: string; messageId: string }
   | {
-      type: "webrtc:offer";
+      type: "offer";
       from: string;
       sdp: RTCSessionDescriptionInit;
     }
   | {
-      type: "webrtc:answer";
+      type: "answer";
       from: string;
       sdp: RTCSessionDescriptionInit;
     }
   | {
-      type: "webrtc:ice-candidate";
+      type: "ice-candidate";
       from: string;
       candidate: RTCIceCandidateInit;
     }
   | {
-      type: "relay:deliver";
-      relayId: string;
-      from: string;
+      type: "relay_message";
+      relayId?: string;
+      from?: string;
       messageId: string;
       ciphertext: string;
       iv: string;
       senderPubKey: JsonWebKey;
       signature?: string;
-      timestamp: number;
+      timestamp?: number;
     }
   | { type: "relay:stored-ack"; messageId: string }
   | { type: "relay:delivered-ack"; messageId: string }
@@ -180,7 +198,12 @@ export interface HybridSignalingHandlers {
   onAnswer?: (fromPeerId: string, sdp: RTCSessionDescriptionInit) => void;
   onIceCandidate?: (fromPeerId: string, candidate: RTCIceCandidateInit) => void;
   onPeerStatus?: (peerId: string, online: boolean) => void;
+  onPeerOffline?: (targetId: string, messageId: string) => void;
+  onRelayMessage?: (msg: IncomingRelayMessage) => Promise<void> | void;
+  /** Alias preserved for backward compatibility with existing consumers. */
   onRelayDeliver?: (msg: IncomingRelayMessage) => Promise<void> | void;
+  /** Optional handler invoked after local ECDH -> HKDF -> AES-256-GCM decryption. */
+  onDecryptedRelayMessage?: (msg: DecryptedRelayMessage) => Promise<void> | void;
   onError?: (message: string) => void;
 }
 
@@ -202,11 +225,16 @@ export class HybridSignalingClient {
   private onlineListener: (() => void) | null = null;
 
   constructor(customUrl?: string) {
-    this.url = (
+    const resolved = (
       customUrl ??
       process.env.NEXT_PUBLIC_SIGNALING_URL ??
-      ""
+      DEFAULT_SIGNALING_URL
     ).trim();
+    this.url = resolved || DEFAULT_SIGNALING_URL;
+  }
+
+  public getUrl(): string {
+    return this.url;
   }
 
   public isConfigured(): boolean {
@@ -262,7 +290,7 @@ export class HybridSignalingClient {
   public sendOffer(toPeerId: string, sdp: RTCSessionDescriptionInit): boolean {
     if (!this.isAuthenticated() || !this.identity) return false;
     return this.sendFrame({
-      type: "webrtc:offer",
+      type: "offer",
       to: toPeerId,
       from: this.identity.zirlaId,
       sdp,
@@ -272,7 +300,7 @@ export class HybridSignalingClient {
   public sendAnswer(toPeerId: string, sdp: RTCSessionDescriptionInit): boolean {
     if (!this.isAuthenticated() || !this.identity) return false;
     return this.sendFrame({
-      type: "webrtc:answer",
+      type: "answer",
       to: toPeerId,
       from: this.identity.zirlaId,
       sdp,
@@ -285,7 +313,7 @@ export class HybridSignalingClient {
   ): boolean {
     if (!this.isAuthenticated() || !this.identity) return false;
     return this.sendFrame({
-      type: "webrtc:ice-candidate",
+      type: "ice-candidate",
       to: toPeerId,
       from: this.identity.zirlaId,
       candidate,
@@ -293,25 +321,23 @@ export class HybridSignalingClient {
   }
 
   /**
-   * Store-and-Forward sender: transmits encrypted payload to the signaling server
-   * for an offline peer, or queues locally into IndexedDB `outbox` if this device
-   * is currently offline.
+   * Sends a Zero-Knowledge E2EE Store-and-Forward payload (`relay_message`) when a peer
+   * is offline, or persists it atomically into IndexedDB `outbox` if this device is offline.
    */
-  public async sendStoreAndForward(
+  public async sendRelayMessage(
     toPeerId: string,
     payload: StoreAndForwardPayload,
     localPlaintext?: string
   ): Promise<"sent-to-relay" | "queued-in-outbox"> {
     if (this.isAuthenticated() && this.identity) {
       const sent = this.sendFrame({
-        type: "relay:store",
+        type: "relay_message",
         to: toPeerId,
-        from: this.identity.zirlaId,
         messageId: payload.messageId,
         ciphertext: payload.ciphertext,
         iv: payload.iv,
         senderPubKey: payload.senderPubKey,
-        signature: payload.signature,
+        ...(payload.signature ? { signature: payload.signature } : {}),
         timestamp: payload.timestamp,
       });
       if (sent) {
@@ -325,6 +351,7 @@ export class HybridSignalingClient {
         id: payload.messageId,
         peerId: toPeerId,
         sender: "me",
+        content: localPlaintext,
         ciphertext: payload.ciphertext,
         iv: payload.iv,
         plaintext: localPlaintext,
@@ -345,8 +372,19 @@ export class HybridSignalingClient {
   }
 
   /**
+   * Backward-compatible alias for `sendRelayMessage`.
+   */
+  public async sendStoreAndForward(
+    toPeerId: string,
+    payload: StoreAndForwardPayload,
+    localPlaintext?: string
+  ): Promise<"sent-to-relay" | "queued-in-outbox"> {
+    return this.sendRelayMessage(toPeerId, payload, localPlaintext);
+  }
+
+  /**
    * Flushes all queued offline messages from IndexedDB `outbox` once the
-   * authenticated WebSocket connection is back online.
+   * authenticated WebSocket session (`auth_ok`) is back online.
    */
   public async flushOutbox(): Promise<number> {
     if (!this.isAuthenticated() || !this.identity || this.flushingOutbox) {
@@ -363,14 +401,13 @@ export class HybridSignalingClient {
 
         await recordOutboxAttempt(item.id);
         const ok = this.sendFrame({
-          type: "relay:store",
+          type: "relay_message",
           to: item.peerId,
-          from: this.identity.zirlaId,
           messageId: item.messageId,
           ciphertext: item.ciphertext,
           iv: item.iv,
           senderPubKey: this.identity.keys.ecdhPublicKeyJwk,
-          signature: item.signature,
+          ...(item.signature ? { signature: item.signature } : {}),
           timestamp: item.timestamp,
         });
 
@@ -407,14 +444,8 @@ export class HybridSignalingClient {
 
       ws.onopen = () => {
         if (!this.identity) return;
+        // Wait for server `{ type: "challenge", nonce }` to complete ECDSA auth.
         networkManager.setSignalingState(true, false);
-        // Step 1 of Challenge-Response: advertise Zirla ID & public keys (no token/cookie)
-        this.sendFrame({
-          type: "auth:hello",
-          zirlaId: this.identity.zirlaId,
-          ecdsaPublicKeyJwk: this.identity.keys.ecdsaPublicKeyJwk,
-          ecdhPublicKeyJwk: this.identity.keys.ecdhPublicKeyJwk,
-        });
       };
 
       ws.onmessage = (event) => {
@@ -453,23 +484,36 @@ export class HybridSignalingClient {
 
   private async handleServerFrame(frame: HybridServerFrame): Promise<void> {
     switch (frame.type) {
-      case "auth:challenge": {
+      case "challenge": {
         if (!this.identity) return;
-        const challengePayload = `zirla-auth:${frame.nonce}:${this.identity.zirlaId}`;
-        const signature = await signWithIdentity(
-          this.identity.keys.ecdsaPrivateKeyJwk,
-          challengePayload
-        );
-        this.sendFrame({
-          type: "auth:verify",
-          zirlaId: this.identity.zirlaId,
-          nonce: frame.nonce,
-          signature,
-        });
+        try {
+          const publicKeyPem =
+            this.identity.keys.ecdsaPublicKeyPem ??
+            (await exportPublicKeyToPem(
+              this.identity.keys.ecdsaPublicKeyJwk,
+              "ECDSA"
+            ));
+          const signatureBase64 = await signNonce(
+            frame.nonce,
+            this.identity.keys.ecdsaPrivateKeyJwk
+          );
+          this.sendFrame({
+            type: "auth",
+            zirlaId: this.identity.zirlaId,
+            publicKeyPem,
+            signatureBase64,
+          });
+        } catch (err) {
+          this.handlers.onError?.(
+            err instanceof Error
+              ? err.message
+              : "Failed to sign authentication challenge"
+          );
+        }
         break;
       }
 
-      case "auth:ok": {
+      case "auth_ok": {
         this.authenticated = true;
         this.reconnectAttempt = 0;
         networkManager.setSignalingState(true, true);
@@ -480,7 +524,7 @@ export class HybridSignalingClient {
         break;
       }
 
-      case "auth:error": {
+      case "auth_error": {
         this.authenticated = false;
         networkManager.setSignalingState(true, false);
         this.handlers.onError?.(frame.message);
@@ -499,41 +543,87 @@ export class HybridSignalingClient {
         break;
       }
 
-      case "webrtc:offer": {
+      case "peer_offline": {
+        networkManager.setPeerSignalingPresence(frame.targetId, false);
+        if (frame.messageId) {
+          await updateStoredMessageStatus(frame.messageId, "queued");
+        }
+        this.handlers.onPeerOffline?.(frame.targetId, frame.messageId);
+        break;
+      }
+
+      case "offer": {
         this.handlers.onOffer?.(frame.from, frame.sdp);
         break;
       }
 
-      case "webrtc:answer": {
+      case "answer": {
         this.handlers.onAnswer?.(frame.from, frame.sdp);
         break;
       }
 
-      case "webrtc:ice-candidate": {
+      case "ice-candidate": {
         this.handlers.onIceCandidate?.(frame.from, frame.candidate);
         break;
       }
 
-      case "relay:deliver": {
+      case "relay_message": {
+        const relayHandler =
+          this.handlers.onRelayMessage ?? this.handlers.onRelayDeliver;
+        const decryptedHandler = this.handlers.onDecryptedRelayMessage;
+        if (!relayHandler && !decryptedHandler) {
+          // Do not ACK if no consumer is attached to handle/persist the message.
+          break;
+        }
+
+        const incoming: IncomingRelayMessage = {
+          relayId: frame.relayId ?? frame.messageId,
+          from: frame.from ?? "",
+          messageId: frame.messageId,
+          ciphertext: frame.ciphertext,
+          iv: frame.iv,
+          senderPubKey: frame.senderPubKey,
+          signature: frame.signature,
+          timestamp: frame.timestamp ?? Date.now(),
+        };
+
         try {
-          await this.handlers.onRelayDeliver?.({
-            relayId: frame.relayId,
-            from: frame.from,
-            messageId: frame.messageId,
-            ciphertext: frame.ciphertext,
-            iv: frame.iv,
-            senderPubKey: frame.senderPubKey,
-            signature: frame.signature,
-            timestamp: frame.timestamp,
-          });
-          // Confirm receipt so the server immediately deletes the stored payload
+          if (relayHandler) {
+            await relayHandler(incoming);
+          }
+
+          if (decryptedHandler && this.identity) {
+            const sessionKey = await deriveSessionKey(
+              this.identity.keys.ecdhPrivateKeyJwk,
+              incoming.senderPubKey
+            );
+            const plaintext = await decryptMessage(
+              incoming.ciphertext,
+              incoming.iv,
+              sessionKey
+            );
+            await decryptedHandler({
+              relayId: incoming.relayId,
+              from: incoming.from,
+              messageId: incoming.messageId,
+              plaintext,
+              senderPubKey: incoming.senderPubKey,
+              signature: incoming.signature,
+              timestamp: incoming.timestamp,
+            });
+          }
+
+          // Acknowledge receipt so the server immediately wipes the payload from memory.
           this.sendFrame({
-            type: "relay:ack",
-            relayId: frame.relayId,
+            type: "ack",
             messageId: frame.messageId,
           });
-        } catch {
-          // Do not ack if local persistence/decryption handler threw
+        } catch (err) {
+          this.handlers.onError?.(
+            err instanceof Error
+              ? `Relay decrypt/persist failed: ${err.message}`
+              : "Failed to process incoming relay message"
+          );
         }
         break;
       }
