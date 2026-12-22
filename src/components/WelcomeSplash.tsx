@@ -11,7 +11,7 @@ interface WelcomeSplashProps {
 
 export function WelcomeSplash({ onStart }: WelcomeSplashProps) {
   return (
-    <div className="mx-auto flex min-h-screen max-w-[430px] flex-col justify-between bg-zirla-grid px-6 pt-14 pb-10 overflow-hidden">
+    <div className="flex min-h-[100dvh] w-full flex-col justify-between bg-zirla-grid px-4 pt-8 pb-6 overflow-hidden sm:px-6 sm:pt-12 sm:pb-10 md:items-center md:justify-center md:gap-10 safe-pt safe-pb">
       {/* Subtle Top Security Pill */}
       <motion.div
         initial={{ opacity: 0, y: -8 }}
@@ -84,7 +84,7 @@ export function WelcomeSplash({ onStart }: WelcomeSplashProps) {
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, delay: 0.38, ease: "easeOut" }}
-        className="rounded-[32px] border border-slate-100 bg-white p-5 shadow-[0_-8px_30px_rgba(0,0,0,0.03)] will-change-transform"
+        className="w-full max-w-sm rounded-[28px] border border-slate-100 bg-white p-4 shadow-[0_-8px_30px_rgba(0,0,0,0.03)] sm:rounded-[32px] sm:p-5 md:shadow-[0_16px_44px_rgba(15,23,42,0.06)] will-change-transform"
       >
         <p className="mb-4 text-center text-[12px] font-medium text-[#94A3B8]">
           100% peer-to-peer over local Wi-Fi or Personal Hotspot

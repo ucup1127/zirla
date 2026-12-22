@@ -35,8 +35,9 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
+  maximumScale: 5,
+  userScalable: true,
+  viewportFit: "cover",
   themeColor: "#FFFFFF",
 };
 
@@ -49,7 +50,7 @@ export default function RootLayout({
     <html lang="en" className={plusJakarta.variable}>
       <body className="font-[family-name:var(--font-plus-jakarta),system-ui,-apple-system,sans-serif] antialiased selection:bg-indigo-100 selection:text-slate-900">
         <ServiceWorkerRegistrar />
-        <div className="mx-auto min-h-screen max-w-[430px] bg-[#F8F9FC] shadow-[0_0_50px_rgba(15,23,42,0.06)] relative overflow-x-hidden">
+        <div className="relative min-h-[100dvh] w-full bg-[#F8F9FC] overflow-x-hidden">
           {children}
         </div>
       </body>

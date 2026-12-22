@@ -190,7 +190,7 @@ export function OnboardingTutorial({ onComplete }: OnboardingTutorialProps) {
   };
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-[430px] flex-col justify-between bg-zirla-grid px-5 pt-10 pb-8 overflow-hidden">
+    <div className="mx-auto flex min-h-[100dvh] w-full max-w-lg flex-col justify-between bg-zirla-grid px-4 pt-6 pb-6 overflow-hidden sm:px-5 sm:pt-10 sm:pb-8 safe-pt safe-pb">
       {/* Top Bar Controls */}
       <div className="flex items-center justify-between">
         <span className="rounded-full border border-slate-200/80 bg-white/90 px-3 py-1 text-[12px] font-semibold text-[#1E293B] shadow-2xs">

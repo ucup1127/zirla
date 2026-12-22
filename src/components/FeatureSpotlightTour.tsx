@@ -103,16 +103,14 @@ export function FeatureSpotlightTour({ onComplete }: FeatureSpotlightTourProps) 
     setStepIndex((i) => Math.min(TOUR_STEPS.length - 1, i + 1));
   };
 
-  // Compute speech bubble placement inside the mobile shell
-  const bubbleWidth = 270;
-  const containerLeft = Math.max(0, (viewportSize.width - 430) / 2);
-  const containerWidth = Math.min(430, viewportSize.width);
-  const minLeft = containerLeft + 14;
-  const maxLeft = containerLeft + containerWidth - bubbleWidth - 14;
+  // Compute speech bubble placement dynamically across watch, phone, tablet & desktop
+  const bubbleWidth = Math.min(270, Math.max(180, viewportSize.width - 24));
+  const minLeft = 12;
+  const maxLeft = Math.max(minLeft, viewportSize.width - bubbleWidth - 12);
 
   const targetCenterX = targetRect
     ? targetRect.left + targetRect.width / 2
-    : containerLeft + containerWidth / 2;
+    : viewportSize.width / 2;
 
   const bubbleLeft = Math.min(
     maxLeft,

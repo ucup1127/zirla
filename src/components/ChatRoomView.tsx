@@ -209,7 +209,7 @@ const MessageBubble = React.memo(function MessageBubble({
       )}
 
       <div
-        className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed ${
+        className={`max-w-[88%] rounded-2xl px-3 py-2 text-[13px] leading-relaxed sm:max-w-[78%] sm:px-3.5 sm:py-2.5 sm:text-[14px] lg:max-w-[68%] ${
           isMe
             ? "rounded-tr-sm bg-[#1E293B] text-white"
             : "rounded-tl-sm bg-[#F1F5F9] text-[#1E293B]"
@@ -447,18 +447,18 @@ export function ChatRoomView({
       : null;
 
   return (
-    <div className="flex h-screen max-h-screen flex-col bg-zirla-grid">
+    <div className="flex h-[100dvh] max-h-[100dvh] w-full flex-col bg-zirla-grid">
       {/* Top Bar */}
-      <header className="px-4 pt-8 pb-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
+      <header className="px-2.5 pt-3 pb-2 sm:px-4 sm:pt-5 sm:pb-3 lg:px-6 safe-pt">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             <button
               type="button"
               onClick={onBack}
               aria-label="Back to chats"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/90 text-[#1E293B] shadow-xs border border-slate-100 transition active:scale-95"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-white/90 text-[#1E293B] shadow-xs border border-slate-100 transition active:scale-95 sm:h-10 sm:w-10 lg:hidden"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
             </button>
 
             {group ? (
@@ -564,10 +564,10 @@ export function ChatRoomView({
         </div>
 
         {/* Reassuring Zero-Leak Security Pill + Live Hybrid Network Status */}
-        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
-          <div className="inline-flex items-center gap-1 rounded-full border border-slate-200/70 bg-white/85 px-2.5 py-0.5 text-[10px] font-semibold text-[#1E293B]">
-            <ShieldCheck className="h-3 w-3 text-[#22C55E]" />
-            <span>
+        <div className="mx-auto mt-2 flex w-full max-w-5xl flex-wrap items-center justify-center gap-1.5">
+          <div className="hidden min-[300px]:inline-flex items-center gap-1 rounded-full border border-slate-200/70 bg-white/85 px-2.5 py-0.5 text-[10px] font-semibold text-[#1E293B]">
+            <ShieldCheck className="h-3 w-3 shrink-0 text-[#22C55E]" />
+            <span className="truncate">
               {isGroup
                 ? "Zirla LAN Vault • Host-Only • AES-256 Group Key"
                 : "Zirla LAN Vault • Host-Only • AES-256"}
@@ -583,7 +583,7 @@ export function ChatRoomView({
       </header>
 
       {/* Main Message Sheet */}
-      <div className="flex flex-1 flex-col overflow-hidden rounded-t-[32px] bg-white shadow-[0_-8px_30px_rgba(0,0,0,0.03)]">
+      <div className="flex flex-1 flex-col overflow-hidden rounded-t-[24px] bg-white shadow-[0_-8px_30px_rgba(0,0,0,0.03)] sm:rounded-t-[32px] lg:rounded-t-none lg:border-t lg:border-slate-100 lg:shadow-none">
         <AnimatePresence>
           {isGhostActive && (
             <motion.div
@@ -610,7 +610,8 @@ export function ChatRoomView({
         </AnimatePresence>
 
         {/* Scrollable Message Area */}
-        <div className="flex-1 space-y-3 overflow-y-auto px-4 pt-5 pb-4">
+        <div className="flex-1 overflow-y-auto px-3 pt-4 pb-4 sm:px-4 sm:pt-5 lg:px-6">
+          <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col space-y-3">
           {showLoadEarlier && (
             <div className="flex justify-center pb-2">
               <button
@@ -688,6 +689,7 @@ export function ChatRoomView({
           )}
 
           <div ref={scrollEndRef} />
+          </div>
         </div>
 
         {/* 60fps rAF Walkie-Talkie Audio Waveform Overlay while holding */}
@@ -706,8 +708,9 @@ export function ChatRoomView({
         {/* Bottom Input Bar with Self-Destruct Timer Selector */}
         <form
           onSubmit={handleSubmit}
-          className="flex items-center gap-1.5 border-t border-slate-100 bg-white px-3 py-3 pb-5"
+          className="border-t border-slate-100 bg-white px-2.5 py-2.5 sm:px-4 sm:py-3 lg:px-6 safe-pb"
         >
+          <div className="mx-auto flex w-full max-w-4xl items-center gap-1.5 sm:gap-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -720,9 +723,9 @@ export function ChatRoomView({
             onClick={() => fileInputRef.current?.click()}
             aria-label="Attach photo or file"
             title="Send encrypted photo or file over local P2P"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-[#1E293B] transition hover:bg-slate-200/80 active:scale-95"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-[#1E293B] transition hover:bg-slate-200/80 active:scale-95 sm:h-10 sm:w-10"
           >
-            <Paperclip className="h-[17px] w-[17px]" />
+            <Paperclip className="h-[16px] w-[16px] sm:h-[17px] sm:w-[17px]" />
           </button>
 
           <button
@@ -730,7 +733,7 @@ export function ChatRoomView({
             onClick={cycleTtl}
             title="Self-destruct message timer (Off / 10s / 1m after read)"
             aria-label="Self-destruct timer"
-            className={`flex h-10 shrink-0 items-center gap-1 rounded-2xl px-2.5 text-[11px] font-bold transition active:scale-95 ${
+            className={`hidden min-[310px]:flex h-9 shrink-0 items-center gap-1 rounded-2xl px-2 text-[11px] font-bold transition active:scale-95 sm:h-10 sm:px-2.5 ${
               ttlSeconds === 0
                 ? "bg-slate-100 text-slate-500 hover:bg-slate-200/70"
                 : "bg-amber-50 text-amber-700 border border-amber-200"
@@ -747,16 +750,16 @@ export function ChatRoomView({
             placeholder={
               isGroup ? "Broadcast to group..." : "Type a message..."
             }
-            className="h-10 min-w-0 flex-1 rounded-2xl border border-slate-200/70 bg-slate-50 px-3.5 text-[14px] text-[#1E293B] placeholder:text-[#94A3B8] outline-none transition focus:border-indigo-300 focus:bg-white"
+            className="h-9 min-w-0 flex-1 rounded-2xl border border-slate-200/70 bg-slate-50 px-3 text-[13px] text-[#1E293B] placeholder:text-[#94A3B8] outline-none transition focus:border-indigo-300 focus:bg-white sm:h-10 sm:px-3.5 sm:text-[14px]"
           />
 
           {draft.trim().length > 0 && (
             <button
               type="submit"
               aria-label="Send message"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#6366F1] text-white shadow-xs transition hover:bg-indigo-600 active:scale-95"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#6366F1] text-white shadow-xs transition hover:bg-indigo-600 active:scale-95 sm:h-10 sm:w-10"
             >
-              <Send className="h-[17px] w-[17px]" />
+              <Send className="h-[16px] w-[16px] sm:h-[17px] sm:w-[17px]" />
             </button>
           )}
 
@@ -774,14 +777,15 @@ export function ChatRoomView({
             }
             aria-label="Hold to Talk Walkie-Talkie"
             style={{ touchAction: "none" }}
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl transition select-none will-change-transform ${
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl transition select-none will-change-transform sm:h-10 sm:w-10 ${
               isHoldingWalkie
                 ? "scale-110 bg-[#22C55E] text-white shadow-md ring-4 ring-emerald-100"
                 : "bg-[#1E293B] text-white hover:bg-slate-800 active:scale-95"
             }`}
           >
-            <Mic className="h-[17px] w-[17px]" />
+            <Mic className="h-[16px] w-[16px] sm:h-[17px] sm:w-[17px]" />
           </button>
+          </div>
         </form>
       </div>
     </div>

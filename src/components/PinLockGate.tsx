@@ -82,7 +82,7 @@ export function PinLockGate({
   }, [popDigit, pushDigit]);
 
   return (
-    <div className="flex min-h-screen flex-col justify-between bg-zirla-grid px-6 pt-12 pb-10">
+    <div className="flex min-h-[100dvh] w-full flex-col justify-between bg-zirla-grid px-4 pt-8 pb-6 sm:px-6 sm:pt-12 sm:pb-10 md:items-center md:justify-center md:gap-8 safe-pt safe-pb">
       {/* Top Security Pill */}
       <div className="flex justify-center">
         <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/90 px-3.5 py-1.5 text-[11px] font-semibold text-[#1E293B] shadow-xs">
@@ -125,8 +125,8 @@ export function PinLockGate({
       </div>
 
       {/* Tactile Minimalist Keypad */}
-      <div className="rounded-[32px] bg-white p-6 shadow-[0_-8px_30px_rgba(0,0,0,0.04)] border border-slate-100">
-        <div className="grid grid-cols-3 gap-3">
+      <div className="w-full max-w-sm rounded-[28px] bg-white p-4 shadow-[0_-8px_30px_rgba(0,0,0,0.04)] border border-slate-100 sm:rounded-[32px] sm:p-6 md:shadow-[0_16px_44px_rgba(15,23,42,0.06)]">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
           {KEYS.map((key) => {
             if (key === "clear") {
               return (
@@ -137,7 +137,7 @@ export function PinLockGate({
                     setPin("");
                     setErrorText(null);
                   }}
-                  className="flex h-14 items-center justify-center rounded-2xl bg-slate-50 text-[13px] font-semibold text-[#94A3B8] transition active:scale-95 hover:bg-slate-100"
+                  className="flex h-11 items-center justify-center rounded-2xl bg-slate-50 text-[12px] font-semibold text-[#94A3B8] transition active:scale-95 hover:bg-slate-100 sm:h-14 sm:text-[13px]"
                 >
                   Clear
                 </button>
@@ -151,7 +151,7 @@ export function PinLockGate({
                   type="button"
                   onClick={popDigit}
                   aria-label="Backspace"
-                  className="flex h-14 items-center justify-center rounded-2xl bg-slate-50 text-[#1E293B] transition active:scale-95 hover:bg-slate-100"
+                  className="flex h-11 items-center justify-center rounded-2xl bg-slate-50 text-[#1E293B] transition active:scale-95 hover:bg-slate-100 sm:h-14"
                 >
                   <Delete className="h-5 w-5" />
                 </button>
@@ -163,7 +163,7 @@ export function PinLockGate({
                 key={key}
                 type="button"
                 onClick={() => pushDigit(key)}
-                className="flex h-14 items-center justify-center rounded-2xl bg-[#F8F9FC] text-[20px] font-bold text-[#1E293B] border border-slate-100 transition active:scale-95 hover:bg-slate-100"
+                className="flex h-11 items-center justify-center rounded-2xl bg-[#F8F9FC] text-[18px] font-bold text-[#1E293B] border border-slate-100 transition active:scale-95 hover:bg-slate-100 sm:h-14 sm:text-[20px]"
               >
                 {key}
               </button>

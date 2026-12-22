@@ -112,13 +112,13 @@ export const HomeView = React.memo(function HomeView({
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-zirla-grid">
+    <div className="flex min-h-[100dvh] w-full flex-col bg-zirla-grid lg:min-h-0 lg:h-full">
       {/* Top Header Area with subtle grid background */}
-      <header className="px-5 pt-9 pb-5">
-        <div className="flex items-start justify-between gap-3">
-          <div>
+      <header className="px-3 pt-4 pb-3 sm:px-5 sm:pt-8 sm:pb-5 safe-pt">
+        <div className="flex items-start justify-between gap-2 sm:gap-3">
+          <div className="min-w-0 flex-1">
             <div className="mb-2 flex flex-wrap items-center gap-1.5">
-              <div className="inline-flex items-center gap-2 rounded-full border border-slate-200/70 bg-white/90 px-2.5 py-1 shadow-2xs">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/70 bg-white/90 px-2 py-0.5 sm:gap-2 sm:px-2.5 sm:py-1 shadow-2xs">
                 <ZirlaMascot size={22} className="rounded-full border-0 shadow-none" />
                 <span className="text-[12px] font-bold tracking-tight text-[#1E293B]">
                   Zirla
@@ -129,7 +129,7 @@ export const HomeView = React.memo(function HomeView({
                 zirlaId={zirlaId ?? profile.fingerprint}
               />
             </div>
-            <h1 className="text-[28px] font-bold leading-[1.15] tracking-tight text-slate-900">
+            <h1 className="text-[20px] font-bold leading-[1.15] tracking-tight text-slate-900 min-[340px]:text-[24px] sm:text-[28px] lg:text-[24px]">
               Connect With
               <br />
               Your Friends!
@@ -145,10 +145,10 @@ export const HomeView = React.memo(function HomeView({
               </div>
               <div
                 data-tour-id="tour-security-pill"
-                className="inline-flex items-center gap-1 rounded-full bg-white/85 px-2.5 py-1 text-[10px] font-semibold text-[#1E293B] border border-slate-200/60"
+                className="hidden min-[300px]:inline-flex items-center gap-1 rounded-full bg-white/85 px-2.5 py-1 text-[10px] font-semibold text-[#1E293B] border border-slate-200/60"
               >
-                <ShieldCheck className="h-3 w-3 text-[#22C55E]" />
-                <span>Zirla LAN Vault • Host-Only • AES-256</span>
+                <ShieldCheck className="h-3 w-3 shrink-0 text-[#22C55E]" />
+                <span className="truncate">Zirla LAN Vault • Host-Only • AES-256</span>
               </div>
             </div>
           </div>
@@ -158,7 +158,7 @@ export const HomeView = React.memo(function HomeView({
             data-tour-id="tour-profile-btn"
             onClick={onOpenProfile}
             aria-label="Open local profile settings"
-            className="group relative rounded-full p-0.5 transition-transform active:scale-95"
+            className="group relative shrink-0 rounded-full p-0.5 transition-transform active:scale-95"
           >
             <AvatarBadge
               name={profile.name}
@@ -172,18 +172,18 @@ export const HomeView = React.memo(function HomeView({
         </div>
 
         {/* Search & Quick Connect Bar */}
-        <div className="mt-5 flex items-center gap-2.5">
-          <div className="relative flex-1">
+        <div className="mt-3.5 flex items-center gap-2 sm:mt-5 sm:gap-2.5">
+          <div className="relative min-w-0 flex-1">
             <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-[#94A3B8]"
+              className="pointer-events-none absolute left-3 top-1/2 h-[17px] w-[17px] -translate-y-1/2 text-[#94A3B8] sm:left-3.5 sm:h-[18px] sm:w-[18px]"
               strokeWidth={2}
             />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search chat..."
-              className="h-12 w-full rounded-2xl border border-slate-100 bg-white/90 pl-10 pr-4 text-[14px] text-[#1E293B] placeholder:text-[#94A3B8] shadow-sm outline-none transition focus:border-indigo-200 focus:ring-2 focus:ring-indigo-100/70"
+              placeholder="Search..."
+              className="h-10 w-full rounded-2xl border border-slate-100 bg-white/90 pl-9 pr-3 text-[13px] text-[#1E293B] placeholder:text-[#94A3B8] shadow-sm outline-none transition focus:border-indigo-200 focus:ring-2 focus:ring-indigo-100/70 sm:h-12 sm:pl-10 sm:pr-4 sm:text-[14px]"
             />
           </div>
 
@@ -191,16 +191,18 @@ export const HomeView = React.memo(function HomeView({
             type="button"
             data-tour-id="tour-pair-offline"
             onClick={onOpenPairing}
-            className="flex h-12 shrink-0 items-center gap-1.5 rounded-2xl bg-[#1E293B] px-3.5 text-[13px] font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-95"
+            aria-label="Pair Offline via QR"
+            className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-[#1E293B] px-3 text-[12px] font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-95 sm:h-12 sm:px-3.5 sm:text-[13px]"
           >
             <QrCode className="h-4 w-4 text-emerald-400" strokeWidth={2.2} />
-            <span>Pair Offline</span>
+            <span className="hidden min-[330px]:inline">Pair</span>
+            <span className="hidden sm:inline">Offline</span>
           </button>
         </div>
       </header>
 
       {/* White Rounded Chat List Container */}
-      <main className="flex flex-1 flex-col rounded-t-[32px] bg-white px-5 pt-6 pb-8 shadow-[0_-8px_30px_rgba(0,0,0,0.03)]">
+      <main className="flex flex-1 flex-col rounded-t-[24px] bg-white px-3 pt-4 pb-6 shadow-[0_-8px_30px_rgba(0,0,0,0.03)] sm:rounded-t-[32px] sm:px-5 sm:pt-6 sm:pb-8 lg:rounded-t-none lg:border-t lg:border-slate-100 lg:shadow-none lg:overflow-y-auto safe-pb">
         <div className="mb-3 flex items-center justify-between gap-2">
           <span className="text-[12px] font-semibold uppercase tracking-wider text-[#94A3B8]">
             {showArchived ? "Archived Chats" : "Local Peers & Chats"}

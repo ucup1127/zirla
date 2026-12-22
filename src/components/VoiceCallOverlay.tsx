@@ -74,7 +74,7 @@ export function VoiceCallOverlay({
       initial={{ opacity: 0, y: 24 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 24 }}
-      className="fixed inset-0 z-50 mx-auto flex max-w-[430px] flex-col justify-between bg-zirla-grid px-6 pt-14 pb-12 will-change-transform"
+      className="fixed inset-0 z-50 flex flex-col justify-between bg-zirla-grid px-4 pt-8 pb-6 sm:px-6 sm:pt-12 sm:pb-10 safe-pt safe-pb will-change-transform"
     >
       {/* Top Status Pill */}
       <div className="flex flex-col items-center">
@@ -156,7 +156,7 @@ export function VoiceCallOverlay({
       </div>
 
       {/* Bottom Call Controls */}
-      <div className="rounded-[32px] bg-white p-6 shadow-[0_-8px_30px_rgba(0,0,0,0.04)] border border-slate-100">
+      <div className="mx-auto w-full max-w-md rounded-[28px] bg-white p-4 shadow-[0_-8px_30px_rgba(0,0,0,0.04)] border border-slate-100 sm:rounded-[32px] sm:p-6">
         {callState.status === "incoming" ? (
           <div className="flex items-center justify-around">
             <button

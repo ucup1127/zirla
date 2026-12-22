@@ -8,6 +8,28 @@
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
   }
+
+  /* Smartwatch & ultra-compact flip outer screens */
+  @media (max-width: 280px) {
+    html {
+      font-size: 13px;
+    }
+  }
+
+  /* TV, 4K monitors & digital billboards */
+  @media (min-width: 2200px) {
+    html {
+      font-size: clamp(16px, 0.72vw, 28px);
+    }
+  }
+}
+
+.safe-pb {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: max(1rem, env(safe-area-inset-top));
 }
 
 .bg-zirla-grid {

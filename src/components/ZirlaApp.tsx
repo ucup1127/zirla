@@ -2156,69 +2156,118 @@ export function ZirlaApp() {
   }
 
   const activeConvId = activeConversation?.id ?? "";
+  const hasActiveConversation = Boolean(activePeer || activeGroup);
 
   return (
     <>
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
-      {activePeer || activeGroup ? (
-        <ChatRoomView
-          peer={activePeer}
-          group={activeGroup}
-          groupOnlineCount={activeGroupStats.onlineCount}
-          groupTotalMembers={activeGroupStats.totalMembers}
-          isGroupHost={
-            Boolean(activeGroup && activeGroup.hostPeerId === profile.fingerprint)
-          }
-          activeGroupSpeakerName={
-            activeGroup ? groupSpeakerByGroupId[activeGroup.id] ?? null : null
-          }
-          messages={displayedMessages}
-          hasMoreMessages={hasMoreDiskMessages}
-          isLiveConnected={
-            activePeer ? connectedPeerIds.includes(activePeer.id) : false
-          }
-          isGhostActive={activeIsGhost}
-          isPeerTyping={activePeer ? Boolean(typingPeers[activePeer.id]) : false}
-          isPeerWalkieActive={
-            activePeer ? Boolean(walkiePeers[activePeer.id]) : false
-          }
-          activeTransfers={transfersByPeer[activeConvId] ?? []}
-          queuedCount={queuedCount}
-          zirlaId={identity?.zirlaId ?? identity?.fingerprint ?? profile.fingerprint}
-          isPeerSasVerified={activePeer ? Boolean(sasVerifiedMap[activePeer.id]) : false}
-          onOpenSasVerify={
-            activePeer ? () => setSasVerifyPeerId(activePeer.id) : undefined
-          }
-          onBack={() => setActiveConversation(null)}
-          onLoadEarlier={handleLoadEarlierMessages}
-          onStartVoiceCall={activePeer ? handleStartVoiceCall : undefined}
-          onToggleGhost={handleToggleGhost}
-          onSendMessage={handleSendMessage}
-          onSendFile={handleSendFile}
-          onTypingChange={handleTypingChange}
-          onWalkieStart={handleWalkieStart}
-          onWalkieStop={handleWalkieStop}
-        />
-      ) : (
-        <HomeView
-          profile={profile}
-          zirlaId={identity?.zirlaId ?? identity?.fingerprint ?? profile.fingerprint}
-          peers={peers}
-          groups={groups}
-          connectedPeerIds={connectedPeerIds}
-          queuedCount={queuedCount}
-          onOpenProfile={() => setShowProfileModal(true)}
-          onOpenPairing={() => setShowPairingModal(true)}
-          onOpenNewGroup={() => setShowNewGroupModal(true)}
-          onSelectPeer={handleSelectPeer}
-          onSelectGroup={handleSelectGroup}
-          onToggleArchive={handleToggleArchive}
-          onToggleArchiveGroup={handleToggleArchiveGroup}
-          onWipeMessages={handleWipeMessages}
-          onWipeGroupMessages={handleWipeGroupMessages}
-        />
-      )}
+      <div className="mx-auto flex min-h-[100dvh] w-full max-w-[1680px] bg-zirla-grid lg:h-[100dvh] lg:overflow-hidden lg:shadow-[0_0_60px_rgba(15,23,42,0.08)]">
+        {/* Sidebar / HomeView (full width on mobile/watch/flip, persistent left pane on laptop/desktop/TV) */}
+        <aside
+          className={`w-full shrink-0 lg:flex lg:h-[100dvh] lg:w-[360px] lg:flex-col lg:border-r lg:border-slate-200/70 xl:w-[400px] 2xl:w-[440px] ${
+            hasActiveConversation ? "hidden lg:flex" : "flex flex-col"
+          }`}
+        >
+          <HomeView
+            profile={profile}
+            zirlaId={identity?.zirlaId ?? identity?.fingerprint ?? profile.fingerprint}
+            peers={peers}
+            groups={groups}
+            connectedPeerIds={connectedPeerIds}
+            queuedCount={queuedCount}
+            onOpenProfile={() => setShowProfileModal(true)}
+            onOpenPairing={() => setShowPairingModal(true)}
+            onOpenNewGroup={() => setShowNewGroupModal(true)}
+            onSelectPeer={handleSelectPeer}
+            onSelectGroup={handleSelectGroup}
+            onToggleArchive={handleToggleArchive}
+            onToggleArchiveGroup={handleToggleArchiveGroup}
+            onWipeMessages={handleWipeMessages}
+            onWipeGroupMessages={handleWipeGroupMessages}
+          />
+        </aside>
+
+        {/* Main Workspace / ChatRoomView (full screen on mobile when open, persistent right pane on desktop/TV) */}
+        <section
+          className={`min-w-0 flex-1 lg:flex lg:h-[100dvh] lg:flex-col ${
+            hasActiveConversation ? "flex flex-col" : "hidden lg:flex"
+          }`}
+        >
+          {activePeer || activeGroup ? (
+            <ChatRoomView
+              peer={activePeer}
+              group={activeGroup}
+              groupOnlineCount={activeGroupStats.onlineCount}
+              groupTotalMembers={activeGroupStats.totalMembers}
+              isGroupHost={
+                Boolean(activeGroup && activeGroup.hostPeerId === profile.fingerprint)
+              }
+              activeGroupSpeakerName={
+                activeGroup ? groupSpeakerByGroupId[activeGroup.id] ?? null : null
+              }
+              messages={displayedMessages}
+              hasMoreMessages={hasMoreDiskMessages}
+              isLiveConnected={
+                activePeer ? connectedPeerIds.includes(activePeer.id) : false
+              }
+              isGhostActive={activeIsGhost}
+              isPeerTyping={activePeer ? Boolean(typingPeers[activePeer.id]) : false}
+              isPeerWalkieActive={
+                activePeer ? Boolean(walkiePeers[activePeer.id]) : false
+              }
+              activeTransfers={transfersByPeer[activeConvId] ?? []}
+              queuedCount={queuedCount}
+              zirlaId={identity?.zirlaId ?? identity?.fingerprint ?? profile.fingerprint}
+              isPeerSasVerified={activePeer ? Boolean(sasVerifiedMap[activePeer.id]) : false}
+              onOpenSasVerify={
+                activePeer ? () => setSasVerifyPeerId(activePeer.id) : undefined
+              }
+              onBack={() => setActiveConversation(null)}
+              onLoadEarlier={handleLoadEarlierMessages}
+              onStartVoiceCall={activePeer ? handleStartVoiceCall : undefined}
+              onToggleGhost={handleToggleGhost}
+              onSendMessage={handleSendMessage}
+              onSendFile={handleSendFile}
+              onTypingChange={handleTypingChange}
+              onWalkieStart={handleWalkieStart}
+              onWalkieStop={handleWalkieStop}
+            />
+          ) : (
+            <div className="hidden h-full w-full flex-col items-center justify-center bg-zirla-grid p-10 text-center lg:flex">
+              <div className="max-w-md rounded-[32px] border border-slate-200/70 bg-white/90 px-10 py-12 shadow-[0_20px_60px_rgba(15,23,42,0.06)] backdrop-blur-xs">
+                <div className="mx-auto flex justify-center">
+                  <ZirlaMascot size={92} />
+                </div>
+                <h2 className="mt-6 text-[24px] font-extrabold tracking-tight text-[#1E293B]">
+                  Zirla Hybrid Messenger
+                </h2>
+                <p className="mt-2 text-[14px] leading-relaxed text-[#64748B]">
+                  End-to-End Encrypted chat, walkie-talkie, and voice calls — works
+                  seamlessly offline over local Wi-Fi or online via Zero-Knowledge
+                  WebRTC &amp; Relay.
+                </p>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowPairingModal(true)}
+                    className="inline-flex h-11 items-center justify-center rounded-2xl bg-[#1E293B] px-5 text-[13px] font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-95"
+                  >
+                    Pair Device / QR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewGroupModal(true)}
+                    className="inline-flex h-11 items-center justify-center rounded-2xl border border-slate-200 bg-white px-5 text-[13px] font-semibold text-[#1E293B] shadow-2xs transition hover:bg-slate-50 active:scale-95"
+                  >
+                    New Group
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
 
       {showSpotlightTour && !activePeer && !activeGroup && (
         <FeatureSpotlightTour onComplete={handleCompleteSpotlightTour} />
@@ -2308,8 +2357,8 @@ export function ZirlaApp() {
 
       <AnimatePresence>
         {toast && (
-          <div className="pointer-events-none fixed inset-x-0 top-5 z-[60] mx-auto flex max-w-[430px] justify-center px-4">
-            <div className="rounded-full bg-[#1E293B] px-4 py-2 text-[12px] font-semibold text-white shadow-lg">
+          <div className="pointer-events-none fixed inset-x-0 top-5 z-[60] flex justify-center px-4">
+            <div className="max-w-md rounded-full bg-[#1E293B] px-4 py-2 text-center text-[12px] font-semibold text-white shadow-lg">
               {toast}
             </div>
           </div>

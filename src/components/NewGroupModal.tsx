@@ -92,13 +92,13 @@ export function NewGroupModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 mx-auto flex max-w-[430px] items-end justify-center bg-slate-900/35 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/35 backdrop-blur-[2px] md:items-center md:p-6">
       <motion.div
-        initial={{ y: "100%" }}
-        animate={{ y: 0 }}
-        exit={{ y: "100%" }}
+        initial={{ y: 48, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        exit={{ y: 48, opacity: 0 }}
         transition={{ type: "spring", stiffness: 360, damping: 34 }}
-        className="max-h-[92vh] w-full overflow-y-auto rounded-t-[32px] bg-white px-5 pt-5 pb-8 shadow-2xl will-change-transform"
+        className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-white px-4 pt-5 pb-8 shadow-2xl will-change-transform sm:rounded-t-[32px] sm:px-5 md:rounded-[32px] safe-pb"
       >
         <div className="flex items-center justify-between">
           <div>
