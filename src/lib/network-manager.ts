@@ -126,6 +126,10 @@ export class NetworkManager {
     };
   }
 
+  public isForcedOfflineLocal(): boolean {
+    return this.forcedOfflineLocal;
+  }
+
   public setForcedOfflineLocal(enabled: boolean) {
     this.forcedOfflineLocal = enabled;
     this.emit();

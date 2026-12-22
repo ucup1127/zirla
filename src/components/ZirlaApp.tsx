@@ -11,12 +11,16 @@ import { blobUrlRegistry } from "@/lib/blobUrls";
 import {
   decryptWithGroupKey,
   deriveSessionKey,
+  deriveZirlaId,
   encryptMessage,
   encryptWithGroupKey,
+  exportPublicKeyToPem,
+  formatShortZirlaId,
   generateGroupSessionKeyBase64,
   importGroupSessionKey,
 } from "@/lib/crypto";
-import { networkManager } from "@/lib/network-manager";
+import { networkManager, NetworkMode } from "@/lib/network-manager";
+import { HybridSignalingClient } from "@/lib/signaling";
 import {
   getAllContacts,
   getAllOutboxItems,
@@ -55,6 +59,7 @@ import type {
   GroupChat,
   GroupIconId,
   GroupInnerPayload,
+  HybridIdentityRecord,
   IdentityKeyRecord,
   Peer,
   SecuritySettings,
@@ -204,6 +209,11 @@ export function ZirlaApp() {
   const diskMessagesRef = useRef<ChatMessage[]>([]);
   const ghostMapRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const p2pRef = useRef<LocalP2PManager | null>(null);
+  const signalingRef = useRef<HybridSignalingClient | null>(null);
+  const reconnectSignalingRef = useRef<
+    ((idRecord: IdentityKeyRecord, prof: UserProfile) => Promise<void>) | null
+  >(null);
+  const identityRef = useRef<IdentityKeyRecord | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Host-Relay deduplication & Group AES key cache
@@ -220,6 +230,10 @@ export function ZirlaApp() {
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+
+  useEffect(() => {
+    identityRef.current = identity;
+  }, [identity]);
 
   useEffect(() => {
     peersRef.current = peers;
@@ -500,6 +514,10 @@ export function ZirlaApp() {
             // Autoplay fallback
           });
         }
+      },
+
+      onIceCandidate: (peerId, candidate) => {
+        signalingRef.current?.sendIceCandidate(peerId, candidate);
       },
 
       onFileProgress: (peerId, fileId, progress, direction, fileName) => {
@@ -948,6 +966,158 @@ export function ZirlaApp() {
 
     p2pRef.current = p2p;
 
+    const signaling = new HybridSignalingClient();
+    signalingRef.current = signaling;
+
+    const buildHybridIdentity = async (
+      idRecord: IdentityKeyRecord,
+      prof: UserProfile
+    ): Promise<HybridIdentityRecord> => {
+      const ecdsaPublicKeyPem =
+        idRecord.ecdsaPublicKeyPem ??
+        (await exportPublicKeyToPem(idRecord.ecdsaPublicKeyJwk, "ECDSA"));
+      const zirlaId = idRecord.zirlaId ?? (await deriveZirlaId(ecdsaPublicKeyPem));
+      return {
+        id: "local-identity",
+        zirlaId,
+        keys: {
+          ...idRecord,
+          ecdsaPublicKeyPem,
+          zirlaId,
+        },
+        profile: {
+          name: prof.name,
+          status: prof.status,
+          avatarBase64: prof.avatarBase64,
+          avatarPresetId: prof.avatarPresetId,
+          profileVersion: prof.profileVersion,
+        },
+        updatedAt: Date.now(),
+      };
+    };
+
+    const connectHybridSignaling = async (
+      idRecord: IdentityKeyRecord,
+      prof: UserProfile
+    ) => {
+      if (networkManager.isForcedOfflineLocal()) {
+        signaling.disconnect();
+        return;
+      }
+      const hybridIdentity = await buildHybridIdentity(idRecord, prof);
+      if (!mounted) return;
+      signaling.connect(hybridIdentity, {
+        onAuthenticated: () => {
+          if (!mounted) return;
+          void refreshLists();
+        },
+        onOffer: async (fromPeerId, sdp) => {
+          if (!mounted) return;
+          const existingPeer =
+            (await getPeer(fromPeerId)) ??
+            peersRef.current.find((p) => p.id === fromPeerId);
+          try {
+            const answer = await p2p.handleOnlineOffer(
+              fromPeerId,
+              sdp,
+              existingPeer?.ecdhPublicKeyJwk
+            );
+            signaling.sendAnswer(fromPeerId, answer);
+          } catch {
+            // Ignore malformed or stale online offer
+          }
+        },
+        onAnswer: async (fromPeerId, sdp) => {
+          try {
+            await p2p.handleOnlineAnswer(fromPeerId, sdp);
+          } catch {
+            // Ignore stale online answer
+          }
+        },
+        onIceCandidate: async (fromPeerId, candidate) => {
+          await p2p.addOnlineIceCandidate(fromPeerId, candidate);
+        },
+        onPeerOffline: async (_targetId, messageId) => {
+          if (!mounted) return;
+          if (messageId) {
+            await updateMessage(messageId, {
+              delivered: false,
+              deliveryStatus: "queued",
+            });
+            if (activeConversationRef.current) {
+              await refreshActiveDiskMessages(activeConversationRef.current.id);
+            }
+          }
+          await refreshLists();
+        },
+        onDecryptedRelayMessage: async (msg) => {
+          if (!mounted) return;
+          const peerId = msg.from || (await deriveZirlaId(msg.senderPubKey).catch(() => ""));
+          if (!peerId) return;
+
+          const existing =
+            (await getPeer(peerId)) ??
+            peersRef.current.find((p) => p.id === peerId);
+          if (!existing) {
+            await upsertPeer({
+              id: peerId,
+              fingerprint: formatShortZirlaId(peerId),
+              name: `Peer ${formatShortZirlaId(peerId)}`,
+              status: "Connected via Zirla Relay",
+              avatarPresetId: "pastel-indigo",
+              profileVersion: 1,
+              ecdhPublicKeyJwk: msg.senderPubKey,
+              isOnline: false,
+              isArchived: false,
+              isPinned: false,
+              ephemeralMode: Boolean(securityRef.current?.defaultGhostMode),
+              lastMessageText: msg.plaintext,
+              lastMessageAt: msg.timestamp,
+              lastMessageSender: "peer",
+              lastMessageDelivered: true,
+              unreadCount: 0,
+              createdAt: msg.timestamp,
+            });
+          } else if (!existing.ecdhPublicKeyJwk?.x) {
+            await updatePeer(peerId, { ecdhPublicKeyJwk: msg.senderPubKey });
+          }
+
+          const isViewing = activeConversationRef.current?.id === peerId;
+          const now = Date.now();
+          await addMessage({
+            id: msg.messageId,
+            peerId,
+            sender: "peer",
+            type: "text",
+            text: msg.plaintext,
+            timestamp: msg.timestamp,
+            delivered: true,
+            deliveryStatus: "delivered",
+            read: isViewing,
+            readAt: isViewing ? now : undefined,
+          });
+          await refreshLists();
+          if (isViewing) {
+            await refreshActiveDiskMessages(peerId);
+          }
+        },
+      });
+    };
+
+    reconnectSignalingRef.current = connectHybridSignaling;
+
+    let lastForcedLocal = networkManager.isForcedOfflineLocal();
+    const unsubscribeNetwork = networkManager.subscribe(() => {
+      const forcedNow = networkManager.isForcedOfflineLocal();
+      if (forcedNow === lastForcedLocal) return;
+      lastForcedLocal = forcedNow;
+      if (forcedNow) {
+        signaling.disconnect();
+      } else if (identityRef.current && profileRef.current) {
+        void connectHybridSignaling(identityRef.current, profileRef.current);
+      }
+    });
+
     const boot = async () => {
       const onboardingDone =
         typeof window !== "undefined" &&
@@ -972,11 +1142,15 @@ export function ZirlaApp() {
       }
       p2p.setLocalContext(loadedProfile, loadedIdentity);
       await refreshLists();
+      void connectHybridSignaling(loadedIdentity, loadedProfile);
     };
     void boot();
 
     return () => {
       mounted = false;
+      reconnectSignalingRef.current = null;
+      unsubscribeNetwork();
+      signaling.disconnect();
       p2p.destroy();
       blobUrlRegistry.revokeAll();
       void wakeLockManager.releaseAll();
@@ -1080,6 +1254,26 @@ export function ZirlaApp() {
         }
         await refreshActiveDiskMessages(peer.id);
         await refreshLists();
+      }
+
+      // Opportunistically upgrade to ONLINE_P2P WebRTC when signaling is authenticated
+      if (
+        signalingRef.current?.isAuthenticated() &&
+        p2pRef.current &&
+        !p2pRef.current.isPeerConnected(peer.id) &&
+        networkManager.resolveModeForPeer(peer.id) === NetworkMode.ONLINE_P2P &&
+        peer.ecdhPublicKeyJwk?.x &&
+        peer.ecdhPublicKeyJwk?.y
+      ) {
+        try {
+          const offer = await p2pRef.current.createOnlineOffer(
+            peer.id,
+            peer.ecdhPublicKeyJwk
+          );
+          signalingRef.current.sendOffer(peer.id, offer);
+        } catch {
+          // Stay on relay/outbox fallback if online offer fails
+        }
       }
     },
     [isGhostModeActive, refreshActiveDiskMessages, refreshLists, updateGhostMessage]
@@ -1341,19 +1535,8 @@ export function ZirlaApp() {
           })
         : false;
 
-      const msg: ChatMessage = {
-        id,
-        peerId: activePeer.id,
-        sender: "me",
-        type: "text",
-        text,
-        timestamp,
-        delivered: Boolean(sentOk),
-        deliveryStatus: sentOk ? "sent" : "queued",
-        read: false,
-        ttlSeconds,
-        ephemeral: ghost,
-      };
+      let deliveryStatus: "queued" | "sent" = sentOk ? "sent" : "queued";
+      let delivered = Boolean(sentOk);
 
       if (!sentOk && !ghost && identity) {
         let ciphertext = "";
@@ -1371,27 +1554,61 @@ export function ZirlaApp() {
             // Fallback empty ciphertext if peer key cannot derive yet
           }
         }
-        await queueOfflineMessage(
-          {
-            id,
-            peerId: activePeer.id,
-            sender: "me",
-            ciphertext,
-            iv,
-            plaintext: text,
-            timestamp,
-          },
-          {
-            id: `outbox-${id}`,
-            peerId: activePeer.id,
-            messageId: id,
-            ciphertext,
-            iv,
-            timestamp,
-            retryCount: 0,
+
+        if (ciphertext && iv && signalingRef.current) {
+          const relayResult = await signalingRef.current.sendRelayMessage(
+            activePeer.id,
+            {
+              messageId: id,
+              ciphertext,
+              iv,
+              senderPubKey: identity.ecdhPublicKeyJwk,
+              timestamp,
+            },
+            text
+          );
+          if (relayResult === "sent-to-relay") {
+            deliveryStatus = "sent";
+            delivered = true;
           }
-        );
+        } else {
+          await queueOfflineMessage(
+            {
+              id,
+              peerId: activePeer.id,
+              sender: "me",
+              content: text,
+              ciphertext,
+              iv,
+              plaintext: text,
+              timestamp,
+            },
+            {
+              id: `outbox-${id}`,
+              peerId: activePeer.id,
+              messageId: id,
+              ciphertext,
+              iv,
+              timestamp,
+              retryCount: 0,
+            }
+          );
+        }
       }
+
+      const msg: ChatMessage = {
+        id,
+        peerId: activePeer.id,
+        sender: "me",
+        type: "text",
+        text,
+        timestamp,
+        delivered,
+        deliveryStatus,
+        read: false,
+        ttlSeconds,
+        ephemeral: ghost,
+      };
 
       if (ghost) {
         appendGhostMessage(activePeer.id, msg);
@@ -1854,10 +2071,13 @@ export function ZirlaApp() {
     setProfile(freshProfile);
     p2pRef.current?.setLocalContext(freshProfile, freshId);
     p2pRef.current?.broadcastProfileUpdate(freshProfile);
+    signalingRef.current?.disconnect();
+    void reconnectSignalingRef.current?.(freshId, freshProfile);
     showToast(`New ECDH fingerprint: ${freshProfile.fingerprint}`);
   };
 
   const handlePanicUnlock = async () => {
+    signalingRef.current?.disconnect();
     p2pRef.current?.destroy();
     blobUrlRegistry.revokeAll();
     groupKeyCacheRef.current.clear();
@@ -1877,6 +2097,7 @@ export function ZirlaApp() {
     setProfile(freshProfile);
     setSecurity(freshSec);
     p2pRef.current?.setLocalContext(freshProfile, freshId);
+    void reconnectSignalingRef.current?.(freshId, freshProfile);
     setIsLocked(false);
   };
 

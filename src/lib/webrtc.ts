@@ -9,6 +9,7 @@ import {
   encryptAesGcmPacket,
   expandEcdhPublicKey,
 } from "@/lib/crypto";
+import { getRtcConfiguration, NetworkMode } from "@/lib/webrtc-config";
 import type {
   DataChannelPacket,
   EncryptedPacketEnvelope,
@@ -167,6 +168,7 @@ export interface PeerConnectionCallbacks {
   ) => void;
   onLatencyUpdate: (peerId: string, latencyMs: number) => void;
   onRemoteStream: (peerId: string, stream: MediaStream) => void;
+  onIceCandidate?: (peerId: string, candidate: RTCIceCandidateInit) => void;
   onFileProgress: (
     peerId: string,
     fileId: string,
@@ -203,9 +205,11 @@ interface IncomingFileBuffer {
 interface PeerSession {
   id: string;
   peerId: string;
+  mode: NetworkMode;
   pc: RTCPeerConnection;
   dc: RTCDataChannel | null;
   aesKey: CryptoKey | null;
+  pendingIceCandidates: RTCIceCandidateInit[];
   sendQueue: Promise<void>;
   audioSender: RTCRtpSender | null;
   pingTimer: ReturnType<typeof setInterval> | null;
@@ -846,27 +850,147 @@ export class LocalP2PManager {
     return undefined;
   }
 
-  private createSession(id: string, peerId: string): PeerSession {
-    const pc = new RTCPeerConnection({
-      iceServers: [],
-      iceCandidatePoolSize: 0,
-    });
+  /**
+   * Starts an ONLINE_P2P WebRTC offer via the Hybrid signaling server (STUN/TURN enabled).
+   */
+  public async createOnlineOffer(
+    peerId: string,
+    remoteEcdhPublicKeyJwk?: JsonWebKey
+  ): Promise<RTCSessionDescriptionInit> {
+    this.closePeer(peerId);
+    const session = this.createSession(peerId, peerId, NetworkMode.ONLINE_P2P);
 
-    pc.onicecandidate = (event) => {
-      if (!event.candidate) return;
-      if (event.candidate.type !== "host") {
-        return;
-      }
+    if (
+      remoteEcdhPublicKeyJwk?.x &&
+      remoteEcdhPublicKeyJwk?.y &&
+      this.localIdentity
+    ) {
+      session.aesKey = await deriveSharedAesKey(
+        this.localIdentity.ecdhPrivateKeyJwk,
+        remoteEcdhPublicKeyJwk
+      );
+    }
+
+    const transceiver = session.pc.addTransceiver("audio", {
+      direction: "sendrecv",
+    });
+    session.audioSender = transceiver.sender;
+
+    const dc = session.pc.createDataChannel("zirla-e2ee-data", {
+      ordered: true,
+    });
+    this.attachDataChannel(session, dc);
+
+    const offer = await session.pc.createOffer();
+    const tunedOfferSdp = tuneOpusSdp(offer.sdp ?? "");
+    const localOffer: RTCSessionDescriptionInit = {
+      type: "offer",
+      sdp: tunedOfferSdp,
     };
+    await session.pc.setLocalDescription(localOffer);
+    return localOffer;
+  }
+
+  /**
+   * Handles an incoming ONLINE_P2P WebRTC offer from the Hybrid signaling server
+   * and returns the Opus-tuned SDP answer.
+   */
+  public async handleOnlineOffer(
+    peerId: string,
+    sdp: RTCSessionDescriptionInit,
+    remoteEcdhPublicKeyJwk?: JsonWebKey
+  ): Promise<RTCSessionDescriptionInit> {
+    this.closePeer(peerId);
+    const session = this.createSession(peerId, peerId, NetworkMode.ONLINE_P2P);
+
+    if (
+      remoteEcdhPublicKeyJwk?.x &&
+      remoteEcdhPublicKeyJwk?.y &&
+      this.localIdentity
+    ) {
+      session.aesKey = await deriveSharedAesKey(
+        this.localIdentity.ecdhPrivateKeyJwk,
+        remoteEcdhPublicKeyJwk
+      );
+    }
+
+    await session.pc.setRemoteDescription(sdp);
+    await this.flushPendingIceCandidates(session);
+
+    const answer = await session.pc.createAnswer();
+    const tunedAnswerSdp = tuneOpusSdp(answer.sdp ?? "");
+    const localAnswer: RTCSessionDescriptionInit = {
+      type: "answer",
+      sdp: tunedAnswerSdp,
+    };
+    await session.pc.setLocalDescription(localAnswer);
+    return localAnswer;
+  }
+
+  /**
+   * Applies an incoming ONLINE_P2P WebRTC answer for a pending offer.
+   */
+  public async handleOnlineAnswer(
+    peerId: string,
+    sdp: RTCSessionDescriptionInit
+  ): Promise<void> {
+    const session = this.findSessionByPeerId(peerId);
+    if (!session || session.mode === NetworkMode.OFFLINE_LOCAL) return;
+    if (session.pc.signalingState !== "have-local-offer") return;
+    await session.pc.setRemoteDescription(sdp);
+    await this.flushPendingIceCandidates(session);
+  }
+
+  /**
+   * Adds (or queues until remote description is set) a trickle ICE candidate
+   * received via the Hybrid signaling server.
+   */
+  public async addOnlineIceCandidate(
+    peerId: string,
+    candidate: RTCIceCandidateInit
+  ): Promise<void> {
+    const session = this.findSessionByPeerId(peerId);
+    if (!session || session.mode === NetworkMode.OFFLINE_LOCAL) return;
+    if (!session.pc.remoteDescription) {
+      session.pendingIceCandidates.push(candidate);
+      return;
+    }
+    try {
+      await session.pc.addIceCandidate(candidate);
+    } catch {
+      // Ignore benign stale/duplicate candidates during ICE restart
+    }
+  }
+
+  private async flushPendingIceCandidates(session: PeerSession): Promise<void> {
+    if (session.pendingIceCandidates.length === 0) return;
+    const queued = session.pendingIceCandidates.splice(0);
+    for (const candidate of queued) {
+      try {
+        await session.pc.addIceCandidate(candidate);
+      } catch {
+        // Ignore stale candidate
+      }
+    }
+  }
+
+  private createSession(
+    id: string,
+    peerId: string,
+    mode: NetworkMode = NetworkMode.OFFLINE_LOCAL
+  ): PeerSession {
+    const pc = new RTCPeerConnection(getRtcConfiguration(mode));
 
     const remoteStream = new MediaStream();
 
     const session: PeerSession = {
       id,
       peerId,
+      mode,
       pc,
       dc: null,
       aesKey: null,
+      pendingIceCandidates: [],
       sendQueue: Promise.resolve(),
       audioSender: null,
       pingTimer: null,
@@ -874,6 +998,18 @@ export class LocalP2PManager {
       lastPongAt: Date.now(),
       incomingFiles: new Map(),
       remoteStream,
+    };
+
+    pc.onicecandidate = (event) => {
+      if (!event.candidate) return;
+      if (mode === NetworkMode.OFFLINE_LOCAL) {
+        // Strict host-only isolation in offline local LAN/Hotspot mode
+        if (event.candidate.type !== "host") {
+          return;
+        }
+        return;
+      }
+      this.callbacks.onIceCandidate?.(session.peerId, event.candidate.toJSON());
     };
 
     pc.ondatachannel = (event) => {
